@@ -1,17 +1,6 @@
 <?php
-session_start();
-
-$host = "localhost";
-$dbname = "gestion_immobiliere";
-$user = "root";
-$pass = "";
-
-try {
-    $pdo = new PDO("mysql:host=$host;dbname=$dbname;charset=utf8", $user, $pass);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-} catch (Exception $e) {
-    die("Erreur connexion DB");
-}
+// 1. Initialisation unique (session + connexion BDD)
+require_once 'init.php';
 
 $message = "";
 $status = "";
@@ -22,7 +11,7 @@ if (isset($_POST['verifier'])) {
     $email = $_POST['email'];
     $telephone = $_POST['telephone'];
 
-    $stmt = $pdo->prepare("SELECT id_utilisateur FROM utilisateurs WHERE email = ? AND telephone = ?");
+    $stmt = $db->prepare("SELECT id_utilisateur FROM utilisateurs WHERE email = ? AND telephone = ?");
     $stmt->execute([$email, $telephone]);
     $user = $stmt->fetch();
 
@@ -39,19 +28,19 @@ if (isset($_POST['verifier'])) {
 if (isset($_POST['modifier_mdp'])) {
     $password = $_POST['mot_de_passe'];
 
-    // Vérification de la sécurité (Identique à l'inscription)
+    // Vérification de la sécurité
     if (strlen($password) < 6) {
         $message = "Le mot de passe doit contenir au moins 6 caractères.";
         $status = "error";
-        $etape = 2; // On reste sur l'étape 2
+        $etape = 2; 
     } elseif (!preg_match('/[A-Z]/', $password) || !preg_match('/[a-z]/', $password) || !preg_match('/[0-9]/', $password)) {
         $message = "Le mot de passe doit inclure au moins une majuscule, une minuscule et un chiffre.";
         $status = "error";
         $etape = 2;
     } else {
-        // Tout est bon, on met à jour la base de données
+        // Mise à jour (utilisation de $db)
         $hashed_password = password_hash($password, PASSWORD_DEFAULT);
-        $update = $pdo->prepare("UPDATE utilisateurs SET mot_de_passe = ? WHERE id_utilisateur = ?");
+        $update = $db->prepare("UPDATE utilisateurs SET mot_de_passe = ? WHERE id_utilisateur = ?");
         
         if ($update->execute([$hashed_password, $_SESSION['user_reset_id']])) {
             $message = "Mot de passe modifié avec succès ! Vous pouvez vous connecter.";
@@ -338,14 +327,14 @@ button:hover {
 <body>
 
 <div class="global-logo">
-    <img src="logo.png" alt="Logo">
+    <img src="log.png" alt="Logo">
 </div>
 
 <div class="container">
 
     <div class="left">
         <a href="connexion.php" class="back">⬅</a>
-        <img src="logo.png" alt="Propriété" class="prop-img">
+        <img src="image.png" alt="Propriété" class="prop-img">
     </div>
 
     <div class="right">

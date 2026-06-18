@@ -1,44 +1,40 @@
 <?php
-session_start();
-
-$host = "localhost";
-$dbname = "gestion_immobiliere";
-$user = "root";
-$pass = "";
-
-try {
-    $pdo = new PDO("mysql:host=$host;dbname=$dbname;charset=utf8", $user, $pass);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-} catch (Exception $e) {
-    die("Erreur connexion DB");
-}
+// On utilise le fichier unique pour la session et la base de données
+require_once 'init.php';
 
 $message = "";
 
 if (isset($_POST['login'])) {
-    $email = $_POST['email'];
+    $email    = $_POST['email'];
     $password = $_POST['mot_de_passe'];
 
-    $stmt = $pdo->prepare("SELECT * FROM utilisateurs WHERE email = ?");
+    // CORRECTION : On utilise $db (défini dans init.php) au lieu de $pdo
+    $stmt = $db->prepare("SELECT * FROM utilisateurs WHERE email = ?");
     $stmt->execute([$email]);
-    $user = $stmt->fetch();
+    $userRow = $stmt->fetch();
 
-    if ($user && password_verify($password, $user['mot_de_passe'])) {
+    if ($userRow && password_verify($password, $userRow['mot_de_passe'])) {
 
-        $_SESSION['id'] = $user['id_utilisateur'];
-        $_SESSION['nom'] = $user['nom'];
-        $_SESSION['role'] = $user['role'];
+        // 🛡️ TRÈS IMPORTANT : Régénérer l'ID de session à la connexion
+        session_regenerate_id(true);
 
-        if ($user['role'] == 'client') {
-            header("Location: client/dashboard.php");
-        } elseif ($user['role'] == 'bailleur') {
-            header("Location: bailleur/dashboard.php");
-        } elseif ($user['role'] == 'agent') {
-            header("Location: agent/dashboard.php");
-        } elseif ($user['role'] == 'manager') {
-            header("Location: manager/dashboard.php");
+        // Stockage des informations
+        $_SESSION['id']   = $userRow['id_utilisateur'];
+        $_SESSION['nom']  = $userRow['nom'];
+        $_SESSION['role'] = $userRow['role'];
+
+        // Redirection selon le rôle
+        $role = $userRow['role'];
+        if ($role === 'client') {
+            header("Location: client.php");
+        } elseif ($role === 'bailleur') {
+            header("Location: bailleur.php");
+        } elseif ($role === 'agent') {
+            header("Location: agent.php");
+        } elseif ($role === 'manager') {
+            header("Location: manager.php");
         }
-        exit;
+        exit; // Toujours mettre exit après un header()
 
     } else {
         $message = "Email ou mot de passe incorrect";
@@ -80,30 +76,32 @@ html {
 body {
     min-height: 100vh;
     display: flex;
+    flex-direction: column; /* Aligne le logo au-dessus du formulaire */
     justify-content: center;
     align-items: center;
-    /* fixed empêche le fond de se couper ou de s'étirer anormalement */
+    gap: 24px; /* Espace équilibré entre le logo et le formulaire */
     background: radial-gradient(circle at center, #151515 0%, var(--noir-pur) 100%) no-repeat fixed;
     padding: 40px 20px;
-    position: relative;
     color: var(--texte-blanc);
 }
 
+/* Le Logo maintenant centré au-dessus du bloc */
 .global-logo {
-    position: absolute;
-    top: 30px;
-    left: 30px;
-    width: 85px;
-    height: 85px;
+    width: 90px;
+    height: 90px;
     background: var(--or-vif);
     border-radius: 50%;
     display: flex;
     justify-content: center;
     align-items: center;
-    box-shadow: 0 8px 25px rgba(0,0,0,0.6);
-    z-index: 1000;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.7);
     overflow: hidden;
     border: 2px solid var(--or-vif);
+    transition: transform 0.3s ease;
+}
+
+.global-logo:hover {
+    transform: scale(1.05);
 }
 
 .global-logo img {
@@ -112,87 +110,46 @@ body {
     object-fit: cover;
 }
 
-/* La bulle / Le conteneur principal */
+/* Redimensionnement et recentrage du conteneur principal */
 .container {
-    width: 950px;
+    width: 460px;
     max-width: 100%;
-    height: 550px;
     display: flex;
     border-radius: 16px;
     overflow: hidden;
-    box-shadow: 0 15px 40px rgba(0,0,0,0.8);
-    border: 1px solid rgba(201, 168, 76, 0.15);
+    box-shadow: 0 20px 50px rgba(0,0,0,0.9);
+    border: 1px solid rgba(201, 168, 76, 0.18);
     background: var(--noir-card);
 }
 
+/* Disparition complète de la section image de gauche */
 .left {
-    width: 50%;
-    position: relative;
-    background: #000000;
-    display: flex;
-    overflow: hidden;
+    display: none;
 }
 
-.left .prop-img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-}
-
-.left::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(135deg, rgba(0, 0, 0, 0.5), rgba(201, 168, 76, 0.15));
-    pointer-events: none;
-}
-
-.back {
-    position: absolute;
-    top: 20px;
-    left: 20px;
-    width: 45px;
-    height: 45px;
-    background: rgba(0, 0, 0, 0.6);
-    border: 1px solid var(--or-vif);
-    border-radius: 50%;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    color: var(--or-vif);
-    text-decoration: none;
-    font-size: 22px;
-    transition: all 0.3s ease;
-    z-index: 10;
-}
-
-.back:hover {
-    background: var(--or-vif);
-    color: #000000;
-    transform: scale(1.05);
-}
-
+/* Ajustement de la partie formulaire pour occuper tout l'espace de la carte */
 .right {
-    width: 50%;
+    width: 100%;
     background: var(--noir-card);
-    padding: 60px;
+    padding: 45px 35px;
     display: flex;
     flex-direction: column;
     justify-content: center;
-    border-left: 1px solid rgba(201, 168, 76, 0.1);
 }
 
 .right h2 {
     color: var(--or-vif);
-    font-size: 32px;
+    font-size: 30px;
     font-weight: 700;
-    margin-bottom: 10px;
+    margin-bottom: 8px;
+    text-align: center;
 }
 
 .right .subtitle {
     color: var(--texte-gris);
     font-size: 14px;
     margin-bottom: 30px;
+    text-align: center;
 }
 
 form {
@@ -209,8 +166,9 @@ form {
 
 .input-group label {
     color: #aaa;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
+    letter-spacing: 0.03em;
 }
 
 .password-wrapper {
@@ -236,7 +194,7 @@ input[type="email"], input[type="password"], input[type="text"] {
 
 input[type="email"]:focus, input[type="password"]:focus, input[type="text"]:focus {
     border-color: var(--or-vif);
-    background: #222;
+    background: #181818;
     box-shadow: 0 0 8px rgba(201, 168, 76, 0.2);
 }
 
@@ -264,7 +222,7 @@ input[type="email"]:focus, input[type="password"]:focus, input[type="text"]:focu
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 14px;
+    font-size: 13px;
     margin-top: 2px;
 }
 
@@ -303,6 +261,7 @@ button[type="submit"] {
     cursor: pointer;
     transition: all 0.3s ease;
     box-shadow: 0 5px 15px rgba(201, 168, 76, 0.25);
+    margin-top: 5px;
 }
 
 button[type="submit"]:hover {
@@ -313,7 +272,7 @@ button[type="submit"]:hover {
 
 .link {
     text-align: center;
-    margin-top: 25px;
+    margin-top: 20px;
     font-size: 14px;
     color: #aaa;
 }
@@ -340,37 +299,16 @@ button[type="submit"]:hover {
     border: 1px solid rgba(255, 75, 75, 0.3);
 }
 
-/* Responsive amélioré pour garder l'effet de "bulle isolée" */
-@media screen and (max-width: 850px) {
+/* Ajustements pour les mobiles */
+@media screen and (max-width: 480px) {
     body {
-        padding: 140px 20px 40px 20px; /* Conserve un espace en bas pour l'effet bulle */
-        height: auto;
-        flex-direction: column;
+        padding: 20px 16px;
     }
-
-    .global-logo {
-        top: 25px;
-        left: 50%;
-        transform: translateX(-50%);
-    }
-
-    .container {
-        flex-direction: column;
-        height: auto;
-        width: 100%;
-        border-radius: 16px; /* Reste arrondi comme une bulle */
-    }
-
-    .left {
-        width: 100%;
-        height: 220px;
-    }
-
     .right {
-        width: 100%;
-        padding: 40px 24px;
-        border-left: none;
-        border-top: 1px solid rgba(201, 168, 76, 0.1);
+        padding: 35px 20px;
+    }
+    .right h2 {
+        font-size: 26px;
     }
 }
 </style>
@@ -378,7 +316,7 @@ button[type="submit"]:hover {
 <body>
 
 <div class="global-logo">
-    <img src="log.png" alt="Logo">
+<img src="" alt="Logo" onerror="this.style.display='none'">🏠
 </div>
 
 <div class="container">

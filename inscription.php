@@ -1,17 +1,7 @@
 <?php
-session_start();
-
-$host = "localhost";
-$dbname = "gestion_immobiliere";
-$user = "root";
-$pass = "";
-
-try {
-    $pdo = new PDO("mysql:host=$host;dbname=$dbname;charset=utf8", $user, $pass);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-} catch (Exception $e) {
-    die("Erreur connexion DB");
-}
+// 1. Initialisation unique (session + connexion BDD)
+// init.php s'occupe déjà de session_start() et de la variable $db
+require_once 'init.php';
 
 $message = "";
 $status = "";
@@ -24,6 +14,7 @@ if (isset($_POST['register'])) {
     $role = $_POST['role'];
     $password = $_POST['mot_de_passe'];
 
+    // Validation des données
     if ($role !== 'client' && $role !== 'bailleur') {
         $message = "Rôle invalide sélectionné.";
         $status = "error";
@@ -31,19 +22,24 @@ if (isset($_POST['register'])) {
     elseif (strlen($password) < 6) {
         $message = "Le mot de passe doit contenir au moins 6 caractères.";
         $status = "error";
-    } elseif (!preg_match('/[A-Z]/', $password) || !preg_match('/[a-z]/', $password) || !preg_match('/[0-9]/', $password)) {
-        $message = "Le mot de passe doit include au moins une majuscule, une minuscule et un chiffre.";
+    } 
+    elseif (!preg_match('/[A-Z]/', $password) || !preg_match('/[a-z]/', $password) || !preg_match('/[0-9]/', $password)) {
+        $message = "Le mot de passe doit inclure au moins une majuscule, une minuscule et un chiffre.";
         $status = "error";
     } else {
-        $stmt = $pdo->prepare("SELECT id_utilisateur FROM utilisateurs WHERE email = ?");
+        // Vérification si l'email existe (utilisation de $db)
+        $stmt = $db->prepare("SELECT id_utilisateur FROM utilisateurs WHERE email = ?");
         $stmt->execute([$email]);
         
         if ($stmt->fetch()) {
             $message = "Cet email est déjà utilisé.";
             $status = "error";
         } else {
+            // Hashage du mot de passe
             $hashed_password = password_hash($password, PASSWORD_DEFAULT);
-            $insert = $pdo->prepare("INSERT INTO utilisateurs (nom, prenom, email, mot_de_passe, role, telephone) VALUES (?, ?, ?, ?, ?, ?)");
+            
+            // Insertion (utilisation de $db)
+            $insert = $db->prepare("INSERT INTO utilisateurs (nom, prenom, email, mot_de_passe, role, telephone) VALUES (?, ?, ?, ?, ?, ?)");
             
             if ($insert->execute([$nom, $prenom, $email, $hashed_password, $role, $telephone])) {
                 $message = "Inscription réussie ! Vous pouvez vous connecter.";
@@ -63,6 +59,7 @@ if (isset($_POST['register'])) {
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Inscription — ImmoGest</title>
 <style>
+/* ════════════ Thème couleur Noir / Or Professionnel ════════════ */
 :root {
     --or-vif:     #C9A84C;   
     --or-clair:   #E8CC7A;   
@@ -89,29 +86,32 @@ html {
 body {
     min-height: 100vh;
     display: flex;
+    flex-direction: column; /* Aligne le logo au-dessus du conteneur */
     justify-content: center;
     align-items: center;
+    gap: 24px; /* Espace harmonieux sous le logo */
     background: radial-gradient(circle at center, #151515 0%, var(--noir-pur) 100%) no-repeat fixed;
     padding: 40px 20px;
-    position: relative;
     color: var(--texte-blanc);
 }
 
+/* Le Logo maintenant centré au-dessus du bloc */
 .global-logo {
-    position: absolute;
-    top: 30px;
-    left: 30px;
-    width: 85px;
-    height: 85px;
+    width: 90px;
+    height: 90px;
     background: var(--or-vif);
     border-radius: 50%;
     display: flex;
     justify-content: center;
     align-items: center;
-    box-shadow: 0 8px 25px rgba(0,0,0,0.6);
-    z-index: 1000;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.7);
     overflow: hidden;
     border: 2px solid var(--or-vif);
+    transition: transform 0.3s ease;
+}
+
+.global-logo:hover {
+    transform: scale(1.05);
 }
 
 .global-logo img {
@@ -120,86 +120,47 @@ body {
     object-fit: cover;
 }
 
+/* Ajustement du conteneur en mode "carte centrée" unique */
 .container {
-    width: 1000px;
+    width: 540px; /* Légèrement plus large pour accommoder les lignes doubles (.row) proprement */
     max-width: 100%;
-    height: 670px;
+    height: auto; /* Hauteur dynamique s'adaptant parfaitement aux champs */
     display: flex;
     border-radius: 16px;
     overflow: hidden;
-    box-shadow: 0 15px 40px rgba(0,0,0,0.8);
-    border: 1px solid rgba(201, 168, 76, 0.15);
+    box-shadow: 0 20px 50px rgba(0,0,0,0.9);
+    border: 1px solid rgba(201, 168, 76, 0.18);
     background: var(--noir-card);
 }
 
+/* Disparition complète de la section image de gauche */
 .left {
-    width: 45%;
-    position: relative;
-    background: #000000;
-    display: flex;
-    overflow: hidden;
+    display: none;
 }
 
-.left .prop-img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-}
-
-.left::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(135deg, rgba(0, 0, 0, 0.5), rgba(201, 168, 76, 0.15));
-    pointer-events: none;
-}
-
-.back {
-    position: absolute;
-    top: 20px;
-    left: 20px;
-    width: 45px;
-    height: 45px;
-    background: rgba(0, 0, 0, 0.6);
-    border: 1px solid var(--or-vif);
-    border-radius: 50%;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    color: var(--or-vif);
-    text-decoration: none;
-    font-size: 22px;
-    transition: all 0.3s ease;
-    z-index: 10;
-}
-
-.back:hover {
-    background: var(--or-vif);
-    color: #000000;
-    transform: scale(1.05);
-}
-
+/* Alignements de la partie de droite sur 100% de la largeur disponible */
 .right {
-    width: 55%;
+    width: 100%;
     background: var(--noir-card);
-    padding: 45px 50px;
+    padding: 45px 40px;
     display: flex;
     flex-direction: column;
     justify-content: center;
-    border-left: 1px solid rgba(201, 168, 76, 0.1);
 }
 
 .right h2 {
     color: var(--or-vif);
     font-size: 30px;
     font-weight: 700;
-    margin-bottom: 5px;
+    margin-bottom: 6px;
+    text-align: center;
 }
 
 .right .subtitle {
     color: var(--texte-gris);
     font-size: 14px;
     margin-bottom: 25px;
+    text-align: center;
 }
 
 form {
@@ -240,7 +201,7 @@ input[type="text"], input[type="email"], input[type="password"] {
 
 input[type="text"]:focus, input[type="email"]:focus, input[type="password"]:focus {
     border-color: var(--or-vif);
-    background: #222;
+    background: #181818;
     box-shadow: 0 0 8px rgba(201, 168, 76, 0.2);
 }
 
@@ -353,38 +314,17 @@ button[type="submit"]:hover {
     border: 1px solid rgba(43, 138, 62, 0.3);
 }
 
-@media screen and (max-width: 850px) {
+/* Adaptation réactive pour tablettes et smartphones */
+@media screen and (max-width: 580px) {
     body {
-        padding: 140px 20px 40px 20px; 
-        height: auto;
-        flex-direction: column;
+        padding: 20px 16px;
     }
-
-    .global-logo {
-        top: 25px;
-        left: 50%;
-        transform: translateX(-50%);
-    }
-
-    .container {
-        flex-direction: column;
-        height: auto;
-        width: 100%;
-        border-radius: 16px; 
-    }
-
-    .left {
-        width: 100%;
-        height: 220px;
-    }
-
     .right {
-        width: 100%;
-        padding: 40px 24px;
-        border-left: none;
-        border-top: 1px solid rgba(201, 168, 76, 0.1);
+        padding: 35px 20px;
     }
-
+    .right h2 {
+        font-size: 26px;
+    }
     .row {
         flex-direction: column;
         gap: 16px;
@@ -395,13 +335,12 @@ button[type="submit"]:hover {
 <body>
 
 <div class="global-logo">
-    <img src="log.png" alt="Logo">
+<img src="" alt="Logo" onerror="this.style.display='none'">🏠
 </div>
 
 <div class="container">
 
     <div class="left">
-        <img src="image.png" alt="Propriété" class="prop-img">
     </div>
 
     <div class="right">
