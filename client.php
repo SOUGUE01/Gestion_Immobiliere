@@ -3,13 +3,11 @@
 require_once 'init.php';
 
 // 2. Sécurité de session
-if (!isset($_SESSION['id']) || $_SESSION['role'] !== 'client') {
+if (!isset($_SESSION['id_utilisateur']) || $_SESSION['role'] !== 'client') {
     header('Location: connexion.php');
     exit;
 }
-
-$client_id = (int) $_SESSION['id'];
-
+$client_id = (int) $_SESSION['id_utilisateur'];
 // ═══════════════════════════════════════════════════════════════════════════
 // GESTION DES ACTIONS (Favoris et Visites)
 // ═══════════════════════════════════════════════════════════════════════════
@@ -49,8 +47,8 @@ $client = $stmtUser->fetch(PDO::FETCH_ASSOC);
 
 // Liste Propriétés (MODIFIÉ : Ajout du COALESCE pour gérer Agent et Bailleur)
 // 1. Base de la requête
-$sql = 'SELECT p.*, 
-               CONCAT("uploads/proprietes/", COALESCE(ph.chemin_photo, p.image_url)) AS photo
+$sql = 'SELECT p.id_propriete, p.titre, p.type_bien, p.zone, p.prix, p.modele, p.superficie,
+               COALESCE(ph.chemin_photo, p.image_url) AS photo
         FROM proprietes p
         LEFT JOIN photos ph ON ph.id_propriete = p.id_propriete AND ph.est_principale = 1
         WHERE p.statut = "publiee"';
@@ -90,10 +88,21 @@ $stmtUserVisits->execute([$client_id]);
 $mes_visites_status = $stmtUserVisits->fetchAll(PDO::FETCH_KEY_PAIR);
 
 // Compteurs KPI
-$nb_visites     = $db->query("SELECT COUNT(*) FROM demandes_visite WHERE id_client = $client_id")->fetchColumn();
-$nb_validees    = $db->query("SELECT COUNT(*) FROM demandes_visite WHERE id_client = $client_id AND statut = 'validee'")->fetchColumn();
-$nb_en_attente  = $db->query("SELECT COUNT(*) FROM demandes_visite WHERE id_client = $client_id AND statut = 'attente'")->fetchColumn();
-$nb_favoris     = $db->query("SELECT COUNT(*) FROM favoris WHERE id_client = $client_id")->fetchColumn();
+$stmt_kpi = $db->prepare("SELECT COUNT(*) FROM demandes_visite WHERE id_client = ?");
+$stmt_kpi->execute([$client_id]);
+$nb_visites = (int)$stmt_kpi->fetchColumn();
+
+$stmt_kpi = $db->prepare("SELECT COUNT(*) FROM demandes_visite WHERE id_client = ? AND statut = 'validee'");
+$stmt_kpi->execute([$client_id]);
+$nb_validees = (int)$stmt_kpi->fetchColumn();
+
+$stmt_kpi = $db->prepare("SELECT COUNT(*) FROM demandes_visite WHERE id_client = ? AND statut = 'attente'");
+$stmt_kpi->execute([$client_id]);
+$nb_en_attente = (int)$stmt_kpi->fetchColumn();
+
+$stmt_kpi = $db->prepare("SELECT COUNT(*) FROM favoris WHERE id_client = ?");
+$stmt_kpi->execute([$client_id]);
+$nb_favoris = (int)$stmt_kpi->fetchColumn();
 ?>
 
 
@@ -286,18 +295,108 @@ $nb_favoris     = $db->query("SELECT COUNT(*) FROM favoris WHERE id_client = $cl
 
 
 
+/* ── MOBILE HEADER ── */
 @media (max-width: 768px) {
+  .top-header-container {
+    padding: 10px 16px;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .top-navigation-links {
+    gap: 14px;
+  }
+  .top-navigation-links a {
+    font-size: 0.82rem;
+  }
+  .brand-main-title { font-size: 1.1rem; }
 
-  .dash-wrap { grid-template-columns: 1fr; }
+  /* ── LAYOUT ── */
+  .dash-wrap {
+    grid-template-columns: 1fr;
+  }
 
-  .dash-sidebar { position: static; height: auto; flex-direction: row; padding: 12px 20px; }
+  /* ── SIDEBAR → BARRE BAS ── */
+  .dash-sidebar {
+    position: fixed;
+    bottom: 0; left: 0; right: 0;
+    top: auto;
+    height: auto;
+    flex-direction: row;
+    padding: 0;
+    z-index: 200;
+    border-top: 1px solid #1e1e1e;
+  }
+  .dash-sidebar-logo,
+  .dash-sidebar-user { display: none; }
+  .dash-nav {
+    display: flex;
+    flex-direction: row;
+    width: 100%;
+  }
+  .dash-nav li { flex: 1; }
+  .dash-nav li a {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 10px 6px;
+    font-size: 0.65rem;
+    gap: 4px;
+    border-left: none;
+    border-top: 3px solid transparent;
+    text-align: center;
+  }
+  .dash-nav li a.active,
+  .dash-nav li a:hover {
+    border-left: none;
+    border-top-color: #C9A84C;
+  }
 
-  .dash-sidebar-logo, .dash-sidebar-user { display: none; }
+  /* ── MAIN ── */
+  .dash-main {
+    padding: 20px 16px 90px; /* 90px pour ne pas être caché par la navbar bas */
+  }
+  .dash-page-title { font-size: 1.2rem; }
 
-  .dash-nav { display: flex; }
+  /* ── KPI ── */
+  .kpi-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 24px;
+  }
+  .kpi-card { padding: 14px 12px; gap: 10px; }
+  .kpi-val { font-size: 1.3rem; }
+  .kpi-label { font-size: 0.68rem; }
+  .kpi-icon { width: 36px; height: 36px; font-size: 1rem; }
 
+  /* ── GRILLE BIENS ── */
+  .favoris-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .favori-img { height: 200px; }
+
+  /* ── SEARCH BAR ── */
+  .search-bar-wrap { padding: 20px 16px; }
+  .search-bar {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .btn-search {
+    width: 100%;
+    justify-content: center;
+    padding: 11px;
+  }
 }
 
+@media (max-width: 480px) {
+  .top-navigation-links { display: none; } /* masqué, accès via sidebar bas */
+  .top-header-container { justify-content: center; }
+  .kpi-grid { grid-template-columns: 1fr 1fr; }
+  .card-actions { flex-direction: column; gap: 6px; }
+  .btn-action { width: 100%; }
+  .favori-body { padding: 12px; }
+  .favori-titre { font-size: 0.88rem; }
+}
 
 .search-bar-wrap { background: #F2EFE9; padding: 40px 5%; border-bottom: 1px solid #e0dbd3; }
 
@@ -345,7 +444,7 @@ $nb_favoris     = $db->query("SELECT COUNT(*) FROM favoris WHERE id_client = $cl
 
     <ul class="top-navigation-links">
 
-        <li><a href="Demande.php">Demande</a></li>
+        <li><a href="mes_visites.php">Demande</a></li>
 
         <li><a href="Favoris.php">Favoris</a></li>
 
@@ -415,7 +514,7 @@ $nb_favoris     = $db->query("SELECT COUNT(*) FROM favoris WHERE id_client = $cl
 
       <span class="user-role">Client</span>
 
-      <a href="connexion.php" class="btn-deconnexion">Se déconnecter</a>
+      <a href="index.php" class="btn-deconnexion">Se déconnecter</a>
 
     </div>
 
@@ -525,11 +624,9 @@ $nb_favoris     = $db->query("SELECT COUNT(*) FROM favoris WHERE id_client = $cl
 
         ?>
 
-        <div class="favori-card">
-
-          <div>
-
-            <?php if ($is_favori): ?>
+       <div class="favori-card" onclick="window.location='propriete_detail.php?id=<?= $p['id_propriete'] ?>'" style="cursor:pointer;">
+  <div>
+    <?php if ($is_favori): ?>
 
                 <div class="badge-liked">❤️</div>
 
@@ -537,11 +634,9 @@ $nb_favoris     = $db->query("SELECT COUNT(*) FROM favoris WHERE id_client = $cl
 
 
 
-            <?php if (!empty($p['photo'])): ?>
-
-              <img src="<?= htmlspecialchars($p['photo']) ?>" class="favori-img" alt="">
-
-            <?php else: ?>
+             <?php if (!empty($p['photo'])): ?>
+  <img src="<?= htmlspecialchars(ltrim($p['photo'], '/')) ?>" class="favori-img" alt="">
+<?php else: ?>
 
               <div class="favori-img-placeholder"><?= typeBienIcon($p['type_bien']) ?></div>
 
@@ -626,12 +721,21 @@ $nb_favoris     = $db->query("SELECT COUNT(*) FROM favoris WHERE id_client = $cl
     
     <div class="search-field">
       <label for="type">Type de bien</label>
-      <select name="type" id="type">
-        <option value="">Tous les types</option>
-        <option value="villa">Villa</option>
-        <option value="appartement">Appartement</option>
-        <option value="terrain">Terrain</option>
-      </select>
+     <select name="type" id="type">
+  <option value="">Tous les types</option>
+  <optgroup label="Villa">
+    <option value="villa">Villa (plain-pied)</option>
+    <option value="r_plus_1">Villa R+1</option>
+    <option value="r_plus_2">Villa R+2</option>
+    <option value="r_plus_3">Villa R+3</option>
+  </optgroup>
+  <optgroup label="Autres">
+    <option value="appartement">Appartement</option>
+    <option value="terrain">Terrain</option>
+    <option value="commerce">Commerce</option>
+    <option value="batiment">Bâtiment</option>
+  </optgroup>
+</select>
     </div>
 
     <div class="search-field">

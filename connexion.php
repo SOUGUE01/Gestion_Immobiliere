@@ -19,9 +19,10 @@ if (isset($_POST['login'])) {
         session_regenerate_id(true);
 
         // Stockage des informations
-        $_SESSION['id']   = $userRow['id_utilisateur'];
-        $_SESSION['nom']  = $userRow['nom'];
-        $_SESSION['role'] = $userRow['role'];
+        $_SESSION['id_utilisateur'] = $userRow['id_utilisateur']; // Important : le nom doit correspondre à ce que tu attends dans les autres pages
+        $_SESSION['nom']            = $userRow['nom'];
+        $_SESSION['prenom']         = $userRow['prenom']; // AJOUTE CETTE LIGNE
+        $_SESSION['role']           = $userRow['role'];
 
         // Redirection selon le rôle
         $role = $userRow['role'];

@@ -2,26 +2,23 @@
 require_once 'init.php';
 
 /* ================= SÉCURITÉ SESSION ================= */
-if (!isset($_SESSION['id']) || $_SESSION['role'] !== 'agent') {
-    header("Location: connexion.php");
-    exit;
-}
 
 /* ================= FONCTION SAFE ================= */
 function e($value) {
     return htmlspecialchars($value ?? '', ENT_QUOTES, 'UTF-8');
 }
 
-/* ================= AGENT ================= */
-$stmt = $db->prepare("SELECT * FROM utilisateurs WHERE id_utilisateur = ?");
-$stmt->execute([$_SESSION['id']]);
-$agent = $stmt->fetch(PDO::FETCH_ASSOC);
-
-if (!$agent) {
-    session_destroy();
+if (!isset($_SESSION['id_utilisateur']) || $_SESSION['role'] !== 'agent') {
     header("Location: connexion.php");
     exit;
 }
+/* ================= AGENT ================= */
+
+
+$stmt = $db->prepare("SELECT * FROM utilisateurs WHERE id_utilisateur = ?");
+$stmt->execute([$_SESSION['id_utilisateur']]);
+$agent = $stmt->fetch(PDO::FETCH_ASSOC);
+
 
 $agent_id = (int)$agent['id_utilisateur'];
 
@@ -35,35 +32,78 @@ $stmt = $db->query("SELECT id_utilisateur, nom, prenom, telephone FROM utilisate
 $bailleurs = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 /* ================= STATS ================= */
-$nb_annonces_attente = (int)$db->query("SELECT COUNT(*) FROM proprietes WHERE statut='attente'")->fetchColumn();
-$nb_visites_attente  = (int)$db->query("SELECT COUNT(*) FROM demandes_visite WHERE statut='attente'")->fetchColumn();
-$nb_clients          = (int)$db->query("SELECT COUNT(*) FROM utilisateurs WHERE role='client'")->fetchColumn();
+// On compte les 'attente' ET les 'affectee' qui appartiennent à cet agent
+$stmt = $db->prepare("SELECT COUNT(*) FROM proprietes WHERE statut='affectee' AND id_agent = ?");
+$stmt->execute([$agent_id]);
+$nb_annonces_attente = (int)$stmt->fetchColumn();
+$stmt_nv = $db->prepare("SELECT COUNT(*) FROM demandes_visite WHERE statut='attente' AND id_agent = ?");
+$stmt_nv->execute([$agent_id]);
+$nb_visites_attente = (int)$stmt_nv->fetchColumn();
+$stmt_nb = $db->prepare("SELECT COUNT(*) FROM utilisateurs WHERE role='client' AND id_agent = ?");
+$stmt_nb->execute([$agent_id]);
+$nb_clients = (int)$stmt_nb->fetchColumn();
 $nb_publiees         = (int)$db->query("SELECT COUNT(*) FROM proprietes WHERE statut='publiee'")->fetchColumn();
-
-/* ================= DONNÉES IMPORTANTES (MANQUAIENT CHEZ TOI) ================= */
-$annonces = $db->query("
-    SELECT p.*, u.nom as bailleur_nom, u.prenom as bailleur_prenom, u.telephone as bailleur_tel
+$mes_proprietes = $db->prepare("
+    SELECT p.*, u.nom as bailleur_nom, u.prenom as bailleur_prenom
     FROM proprietes p
     JOIN utilisateurs u ON p.id_bailleur = u.id_utilisateur
-    WHERE p.statut='attente'
+    WHERE p.id_agent = ?
+    AND p.statut IN ('publiee', 'refusee', 'affectee')
     ORDER BY p.id_propriete DESC
-")->fetchAll(PDO::FETCH_ASSOC);
-
-$visites = $db->query("
+");
+$mes_proprietes->execute([$agent_id]);
+$mes_proprietes = $mes_proprietes->fetchAll(PDO::FETCH_ASSOC);
+$mes_demandes = $db->prepare("
     SELECT v.*, p.titre as prop_titre, p.zone as prop_zone,
            c.nom as client_nom, c.prenom as client_prenom, c.telephone as client_tel
     FROM demandes_visite v
     JOIN proprietes p ON v.id_propriete = p.id_propriete
     JOIN utilisateurs c ON v.id_client = c.id_utilisateur
-    WHERE v.statut='attente'
+    WHERE v.id_agent = ?
+    AND v.statut IN ('validee', 'refusee')
     ORDER BY v.id_visite DESC
-")->fetchAll(PDO::FETCH_ASSOC);
+");
+$mes_demandes->execute([$agent_id]);
+$mes_demandes = $mes_demandes->fetchAll(PDO::FETCH_ASSOC);
 
-$clients = $db->query("
+/* ================= DONNÉES IMPORTANTES (MANQUAIENT CHEZ TOI) ================= */
+// On utilise prepare() au lieu de query() pour pouvoir passer l'ID de l'agent connecté
+// 1. Utilise des points d'interrogation distincts
+$stmt_annonces = $db->prepare("
+    SELECT p.*, u.nom as bailleur_nom, u.prenom as bailleur_prenom, u.telephone as bailleur_tel,
+           d.chemin_doc, d.nom_original
+    FROM proprietes p
+    JOIN utilisateurs u ON p.id_bailleur = u.id_utilisateur
+    LEFT JOIN documents d ON d.id_propriete = p.id_propriete
+    WHERE (p.statut = 'attente' AND p.id_agent = ?) 
+       OR (p.statut = 'affectee' AND p.id_agent = ?)
+    GROUP BY p.id_propriete
+    ORDER BY p.id_propriete DESC
+");
+
+// 2. Passe un tableau contenant l'ID deux fois
+$stmt_annonces->execute([$agent_id, $agent_id]);
+$annonces = $stmt_annonces->fetchAll(PDO::FETCH_ASSOC);
+
+$stmt_vis = $db->prepare("
+    SELECT v.*, p.titre as prop_titre, p.zone as prop_zone,
+           c.nom as client_nom, c.prenom as client_prenom, c.telephone as client_tel
+    FROM demandes_visite v
+    JOIN proprietes p ON v.id_propriete = p.id_propriete
+    JOIN utilisateurs c ON v.id_client = c.id_utilisateur
+    WHERE v.statut='attente' AND v.id_agent = ?
+    ORDER BY v.id_visite DESC
+");
+$stmt_vis->execute([$agent_id]);
+$visites = $stmt_vis->fetchAll(PDO::FETCH_ASSOC);
+
+$clients = $db->prepare("
     SELECT *
     FROM utilisateurs
-    WHERE role='client'
-")->fetchAll(PDO::FETCH_ASSOC);
+    WHERE role='client' AND id_agent = ?
+");
+$clients->execute([$agent_id]);
+$clients = $clients->fetchAll(PDO::FETCH_ASSOC);
 
 /* ================= AJOUT PROPRIÉTÉ ================= */
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ajouter_propriete') {
@@ -91,22 +131,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ajout
 
             move_uploaded_file($_FILES['photo']['tmp_name'], $path);
 
-            $stmt = $db->prepare("
-                INSERT INTO proprietes
-                (id_bailleur,titre,type_bien,modele,zone,prix,description,image_url,statut)
-                VALUES (?,?,?,?,?,?,?,?, 'publiee')
-            ");
+           $stmt = $db->prepare("
+    INSERT INTO proprietes
+    (id_bailleur, id_agent, titre, type_bien, modele, zone, prix, description, image_url, statut)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'publiee')
+");
 
-            $stmt->execute([
-                $id_bailleur,
-                $titre,
-                $type,
-                $modele,
-                $zone,
-                $prix,
-                $desc,
-                $imageName
-            ]);
+$stmt->execute([
+    $id_bailleur,
+    $agent_id,   // ← lie la propriété à l'agent connecté
+    $titre,
+    $type,
+    $modele,
+    $zone,
+    $prix,
+    $desc,
+    $path
+]);
 
             $message = "Propriété ajoutée";
             $msg_type = "success";
@@ -119,14 +160,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ajout
      }
 }
 
-/* ================= TRAITEMENT DES FORMULAIRES (EN HAUT) ================= */
+/* ================= TRAITEMENT DES FORMULAIRES ================= */
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    
+
   // 1. Traitement Visite
   if (($_POST['action'] ?? '') === 'statut_visite') {
       $id_visite = (int)$_POST['id_visite'];
       $statut    = $_POST['statut'];
-      // Si c'est refusé, on prend le motif, sinon NULL
       $motif     = ($statut === 'refusee') ? ($_POST['motif'] ?? null) : null;
 
       $stmt = $db->prepare("UPDATE demandes_visite SET statut = ?, message_agent = ? WHERE id_visite = ?");
@@ -136,15 +176,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       exit;
   }
 
-  // 2. Traitement Ajout Propriété
-  if (($_POST['action'] ?? '') === 'ajouter_propriete') {
-      // ... (ton code existant pour ajouter une propriété) ...
-      header("Location: agent.php?tab=ajouter&success=1");
+  // 2. Traitement Statut Propriété
+  if (($_POST['action'] ?? '') === 'statut_propriete') {
+      $id_prop = (int)$_POST['id_propriete'];
+      $statut  = $_POST['statut'];
+      $comment = $_POST['commentaire'] ?? '';
+
+      $stmt = $db->prepare("UPDATE proprietes SET statut = ?, commentaire = ? WHERE id_propriete = ?");
+      $stmt->execute([$statut, $comment, $id_prop]);
+      
+      header("Location: agent.php?tab=annonces");
       exit;
   }
 }
-
-
 ?>
 <!DOCTYPE html>
 <html lang="fr">
@@ -421,23 +465,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   .empty .icon { font-size: 2.5rem; margin-bottom: .75rem; }
 
   /* ===== RESPONSIVE ===== */
-  @media (max-width: 640px) {
-    .topbar { padding: 0 1rem; }
-    .container { padding: 1rem; }
-    .action-form textarea { width: 130px; }
+@media (max-width: 768px) {
+  .topbar {
+    padding: 0 .75rem;
+    height: auto;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px .75rem;
   }
+  .logo { font-size: .95rem; }
+  .agent-info { gap: .5rem; font-size: .78rem; }
+  .agent-info > div:nth-child(3) { display: none; } /* masque texte nom/rôle */
+  .container { padding: .75rem; }
+  .stats-grid { grid-template-columns: 1fr 1fr; gap: .6rem; }
+  .stat-card { padding: .9rem 1rem; }
+  .stat-card .value { font-size: 1.5rem; }
+  .tabs { gap: 0; }
+  .tab-btn { padding: .6rem .7rem; font-size: .78rem; }
+  .action-form { flex-direction: column; }
+  .action-form textarea { width: 100%; }
+  .table-wrap { font-size: 12px; }
+  th, td { padding: .5rem .6rem; }
+  .form-grid { grid-template-columns: 1fr; }
+  .client-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 480px) {
+  .stats-grid { grid-template-columns: 1fr 1fr; }
+  /* Masquer colonnes secondaires */
+  table thead th:nth-child(5),
+  table tbody td:nth-child(5),
+  table thead th:nth-child(6),
+  table tbody td:nth-child(6) { display: none; }
+  .topbar a[href="messagerie_agent.php"] { 
+    padding: 6px 10px; 
+    font-size: .75rem; 
+  }
+  .avatar { width: 30px; height: 30px; font-size: .8rem; }
+  .form-group[style*="span 2"] { grid-column: span 1; }
+}
 </style>
 </head>
 <body>
 
 <header class="topbar">
   <div class="logo">Habitat<span>Horizon</span> &nbsp;·&nbsp; <small style="color:var(--muted);font-size:.75rem">Espace Agent</small></div>
+    <a href="messagerie_agent.php" style="background:#2A6496;color:white;padding:8px 16px;border-radius:6px;text-decoration:none;font-size:0.85rem;font-weight:600;">💬 Messagerie</a>
   <div class="agent-info">
     <div class="avatar"><?= strtoupper(substr($agent['prenom'],0,1) . substr($agent['nom'],0,1)) ?></div>
     <div>
       <div style="font-weight:600"><?= htmlspecialchars($agent['prenom'] . ' ' . $agent['nom']) ?></div>
       <div style="color:var(--muted);font-size:.75rem">Agent immobilier</div>
     </div>
+    <a href="index.php" style="margin-left:1rem;background:#C0392B;color:#fff;padding:6px 14px;border-radius:6px;text-decoration:none;font-size:0.78rem;font-weight:600;">🚪 Déconnexion</a>
   </div>
 </header>
 
@@ -483,6 +563,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <a href="?tab=ajouter"   class="tab-btn <?= $tab==='ajouter'   ? 'active' : '' ?>">
       + Ajouter Propriété
     </a>
+    <a href="?tab=mes_proprietes" class="tab-btn <?= $tab==='mes_proprietes' ? 'active' : '' ?>">
+    Liste des Propriétés
+</a>
+<a href="?tab=mes_demandes" class="tab-btn <?= $tab==='mes_demandes' ? 'active' : '' ?>">
+    Mes Demandes
+</a>
   </nav>
 
   <?php if ($tab === 'annonces'): ?>
@@ -515,8 +601,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </td>
     
     <td>
-        <?php if (!empty($a['chemin_document'])): ?>
-            <a href="<?= htmlspecialchars($a['chemin_document']) ?>" 
+        <?php if (!empty($a['chemin_doc'])): ?>
+            <a href="<?= htmlspecialchars($a['chemin_doc']) ?>" 
                target="_blank" 
                class="btn btn-primary btn-sm">
                👁️ <?= htmlspecialchars($a['nom_original'] ?? 'Ouvrir') ?>
@@ -725,8 +811,96 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div> 
             
             <button type="submit" class="btn btn-primary" style="margin-top: 15px;">📤 Publier l'annonce</button>
-        </form> 
+            </form> 
     </div>
+
+  <?php elseif ($tab === 'mes_proprietes'): ?>
+    <h2 class="section-title">Mes Propriétés affectées / traitées</h2>
+
+    <?php if (empty($mes_proprietes)): ?>
+        <div class="empty"><div class="icon">🏠</div>Aucune propriété ne vous a encore été affectée.</div>
+    <?php else: ?>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Titre</th>
+                        <th>Type</th>
+                        <th>Zone</th>
+                        <th>Prix (FCFA)</th>
+                        <th>Bailleur</th>
+                        <th>Statut</th>
+                        <th>Commentaire</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($mes_proprietes as $mp): ?>
+                    <tr>
+                        <td style="color:var(--muted)">#<?= $mp['id_propriete'] ?></td>
+                        <td><strong><?= htmlspecialchars($mp['titre']) ?></strong></td>
+                        <td><?= htmlspecialchars(str_replace('_',' ', $mp['type_bien'])) ?></td>
+                        <td><?= htmlspecialchars($mp['zone']) ?></td>
+                        <td><?= number_format($mp['prix'], 0, ',', ' ') ?></td>
+                        <td><?= htmlspecialchars($mp['bailleur_prenom'].' '.$mp['bailleur_nom']) ?></td>
+                        <td><span class="pill pill-<?= $mp['statut'] ?>"><?= ucfirst($mp['statut']) ?></span></td>
+                        <td style="font-size:0.8rem;color:var(--muted);">
+                            <?= !empty($mp['commentaire']) ? htmlspecialchars($mp['commentaire']) : '—' ?>
+                        </td>
+                    </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+    <?php elseif ($tab === 'mes_demandes'): ?>
+    <h2 class="section-title">Mes Demandes de visite traitées</h2>
+
+    <?php if (empty($mes_demandes)): ?>
+        <div class="empty"><div class="icon">📅</div>Aucune demande traitée pour le moment.</div>
+    <?php else: ?>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Propriété</th>
+                        <th>Client</th>
+                        <th>Message client</th>
+                        <th>Date souhaitée</th>
+                        <th>Demandé le</th>
+                        <th>Statut</th>
+                        <th>Motif refus</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($mes_demandes as $md): ?>
+                    <tr>
+                        <td style="color:var(--muted)">#<?= $md['id_visite'] ?></td>
+                        <td>
+                            <strong><?= htmlspecialchars($md['prop_titre']) ?></strong><br>
+                            <small style="color:var(--muted)"><?= htmlspecialchars($md['prop_zone']) ?></small>
+                        </td>
+                        <td>
+                            <?= htmlspecialchars($md['client_prenom'].' '.$md['client_nom']) ?><br>
+                            <small style="color:var(--muted)"><?= htmlspecialchars($md['client_tel'] ?? '—') ?></small>
+                        </td>
+                        <td style="font-size:0.8rem;max-width:150px;">
+                            <?= htmlspecialchars(mb_substr($md['message_client'] ?? '—', 0, 60)) ?>
+                        </td>
+                        <td><?= htmlspecialchars($md['date_souhaitee'] ?? '—') ?></td>
+                        <td style="font-size:0.8rem;"><?= date('d/m/Y', strtotime($md['date_demande'])) ?></td>
+                        <td><span class="pill pill-<?= $md['statut'] ?>"><?= ucfirst($md['statut']) ?></span></td>
+                        <td style="font-size:0.8rem;color:var(--muted);max-width:150px;">
+                            <?= !empty($md['message_agent']) ? htmlspecialchars($md['message_agent']) : '—' ?>
+                        </td>
+                    </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+
   <?php endif; ?>
 
 </div><script>

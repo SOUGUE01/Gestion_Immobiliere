@@ -27,18 +27,9 @@ $statut_labels = [
 /* =========================================================
    SESSION
 ========================================================= */
-if (!isset($_SESSION['id_utilisateur'])) {
-    $demo = $db->query("
-        SELECT id_utilisateur, nom, prenom 
-        FROM utilisateurs 
-        WHERE role='bailleur' 
-        LIMIT 1
-    ")->fetch(PDO::FETCH_ASSOC);
-
-    $_SESSION['id_utilisateur'] = $demo['id_utilisateur'] ?? 0;
-    $_SESSION['nom'] = $demo['nom'] ?? 'Démo';
-    $_SESSION['prenom'] = $demo['prenom'] ?? 'Bailleur';
-    $_SESSION['role'] = 'bailleur';
+if (!isset($_SESSION['id_utilisateur']) || $_SESSION['role'] !== 'bailleur') {
+    header("Location: connexion.php");
+    exit;
 }
 
 $id_bailleur  = (int) $_SESSION['id_utilisateur'];
@@ -51,6 +42,57 @@ $msg_success = '';
 $msg_error   = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+  if ($_POST['action'] === 'supprimer') {
+    $id = (int)($_POST['id_propriete'] ?? 0);
+    if ($id > 0) {
+        $db->prepare("DELETE FROM proprietes WHERE id_propriete = ? AND id_bailleur = ?")->execute([$id, $id_bailleur]);
+    }
+    header("Location: bailleur.php?vue=liste&deleted=1");
+    exit;
+}
+
+if ($_POST['action'] === 'retirer') {
+  $id = (int)($_POST['id_propriete'] ?? 0);
+  if ($id > 0) {
+      $prop_info = $db->prepare("SELECT titre FROM proprietes WHERE id_propriete = ? AND id_bailleur = ?");
+      $prop_info->execute([$id, $id_bailleur]);
+      $prop = $prop_info->fetch(PDO::FETCH_ASSOC);
+      if ($prop) {
+          $msg_notif = "Le bailleur " . $_SESSION['prenom'] . " " . $_SESSION['nom'] . " demande le retrait de la propriété \"" . $prop['titre'] . "\".";
+          $db->prepare("INSERT INTO notifications (destinataire, message, id_propriete) VALUES ('manager', ?, ?)")->execute([$msg_notif, $id]);
+      }
+  }
+  header("Location: bailleur.php?vue=liste&requested=1");
+  exit;
+}
+if ($_POST['action'] === 'modifier') {
+  $id    = (int)($_POST['id_propriete'] ?? 0);
+  $titre = trim($_POST['titre'] ?? '');
+  $type  = $_POST['type_bien'] ?? '';
+  $mod   = $_POST['modele'] ?? '';
+  $zone  = trim($_POST['zone'] ?? '');
+  $prix  = (float)($_POST['prix'] ?? 0);
+  $desc  = trim($_POST['description'] ?? '');
+  $sup   = $_POST['superficie'] !== '' ? (float)$_POST['superficie'] : null;
+
+  if ($id > 0 && $titre && $type && $mod && $zone && $prix) {
+      $db->prepare("UPDATE proprietes SET titre=?, type_bien=?, modele=?, zone=?, superficie=?, prix=?, description=? WHERE id_propriete=? AND id_bailleur=?")
+         ->execute([$titre, $type, $mod, $zone, $sup, $prix, $desc, $id, $id_bailleur]);
+
+      if (!empty($_FILES['photo']['name'])) {
+          $dir = "uploads/photos/";
+          $ext = strtolower(pathinfo($_FILES['photo']['name'], PATHINFO_EXTENSION));
+          if (in_array($ext, ['jpg','jpeg','png','webp'])) {
+              $file = uniqid('prop_').'.'.$ext;
+              if (move_uploaded_file($_FILES['photo']['tmp_name'], $dir.$file)) {
+                  $db->prepare("UPDATE photos SET chemin_photo=? WHERE id_propriete=? AND est_principale=1")->execute([$dir.$file, $id]);
+              }
+          }
+      }
+      header("Location: bailleur.php?vue=liste&modified=1");
+      exit;
+  }
+}
 
     if ($_POST['action'] === 'deposer') {
 
@@ -83,6 +125,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
             $new_id = $db->lastInsertId();
 
+            /* ================= DOCUMENT JUSTIFICATIF ================= */
+if (!empty($_FILES['doc_justificatif']['name'])) {
+    
+  $dir_docs = "uploads/documents/";
+  if (!is_dir($dir_docs)) mkdir($dir_docs, 0755, true);
+
+  $ext_doc = strtolower(pathinfo($_FILES['doc_justificatif']['name'], PATHINFO_EXTENSION));
+
+  // Vérifier si c'est bien un PDF
+  if ($ext_doc === 'pdf') {
+      $file_doc = 'doc_' . $new_id . '_' . uniqid() . '.' . $ext_doc;
+      $path_doc = $dir_docs . $file_doc;
+
+      if (move_uploaded_file($_FILES['doc_justificatif']['tmp_name'], $path_doc)) {
+        // On insère le document dans la table 'documents'
+        $nom_original = $_FILES['doc_justificatif']['name'];
+        $stmt_doc = $db->prepare("
+            INSERT INTO documents (id_propriete, nom_original, chemin_doc, type_doc) 
+            VALUES (?, ?, ?, 'autre')
+        ");
+        $stmt_doc->execute([$new_id, $nom_original, $path_doc]);
+    }
+  }
+}
+
             /* ================= IMAGE ================= */
             if (!empty($_FILES['photo']['name'])) {
 
@@ -105,12 +172,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     }
                 }
             }
-
-            $msg_success = "Annonce déposée avec succès !";
+            header("Location: bailleur.php?vue=liste&success=1");
+            exit;
         }
     }
 }
 
+if (isset($_GET['success']))  $msg_success = "✅ Annonce déposée avec succès !";
+if (isset($_GET['deleted']))  $msg_success = "🗑️ Annonce supprimée.";
+if (isset($_GET['retired']))   $msg_success = "🔒 Annonce retirée avec succès.";
+if (isset($_GET['requested'])) $msg_success = "📨 Demande de retrait envoyée au manager.";
+if (isset($_GET['modified'])) $msg_success = "✏️ Annonce modifiée avec succès.";
 /* =========================================================
    STATS (IMPORTANT FIX)
 ========================================================= */
@@ -139,26 +211,29 @@ foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
 /* =========================================================
    LISTE PROPRIÉTÉS + IMAGE PRINCIPALE
 ========================================================= */
-$sql = "
-    SELECT p.*,
-           ph.chemin_photo AS photo_principale
-    FROM proprietes p
-    LEFT JOIN photos ph 
-        ON ph.id_propriete = p.id_propriete 
-        AND ph.est_principale = 1
-    WHERE p.id_bailleur = ?
-";
-
 if ($filtre_statut !== 'tous') {
-    $sql .= " AND p.statut = ?";
-    $stmt = $db->prepare($sql);
-    $stmt->execute([$id_bailleur, $filtre_statut]);
+  $sql = "
+      SELECT p.*, ph.chemin_photo AS photo_principale
+      FROM proprietes p
+      LEFT JOIN photos ph ON ph.id_propriete = p.id_propriete AND ph.est_principale = 1
+      WHERE p.id_bailleur = ?
+      AND TRIM(p.statut) = TRIM(?)
+  ";
+  $stmt = $db->prepare($sql);
+  $stmt->execute([$id_bailleur, $filtre_statut]);
 } else {
-    $stmt = $db->prepare($sql);
-    $stmt->execute([$id_bailleur]);
+  $sql = "
+      SELECT p.*, ph.chemin_photo AS photo_principale
+      FROM proprietes p
+      LEFT JOIN photos ph ON ph.id_propriete = p.id_propriete AND ph.est_principale = 1
+      WHERE p.id_bailleur = ?
+      GROUP BY p.id_propriete
+  ";
+  $stmt = $db->prepare($sql);
+  $stmt->execute([$id_bailleur]);
 }
-
 $annonces = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
 ?>
 <!DOCTYPE html>
 <html lang="fr">
@@ -334,6 +409,28 @@ textarea { resize: vertical; min-height: 90px; }
   .stats-grid { grid-template-columns: repeat(2, 1fr); }
   .form-grid { grid-template-columns: 1fr; }
   .content { padding: 16px; }
+  .topbar { padding: 0 16px; }
+  .topbar-title { font-size: 13px; }
+  .btn-gold { padding: 7px 12px; font-size: 12px; }
+  table { font-size: 12px; }
+  thead th, td { padding: 8px 10px; }
+  .prop-thumb { width: 36px; height: 28px; }
+  .actions { flex-direction: column; gap: 4px; }
+  .btn-sm { font-size: 10.5px; padding: 4px 8px; }
+}
+
+@media (max-width: 480px) {
+  .stats-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat-nb { font-size: 22px; }
+  .stat-lbl { font-size: 10px; }
+  .filters { gap: 5px; }
+  .filter-btn { padding: 5px 10px; font-size: 11px; }
+  .table-wrap { border-radius: 6px; }
+  /* Masquer colonnes secondaires sur mobile */
+  table thead th:nth-child(8),
+  table tbody td:nth-child(8) { display: none; } /* Date */
+  table thead th:nth-child(3),
+  table tbody td:nth-child(3) { display: none; } /* Type */
 }
 </style>
 </head>
@@ -373,14 +470,15 @@ textarea { resize: vertical; min-height: 90px; }
     </a>
   </nav>
 
-  <div class="sidebar-footer">
+ <div class="sidebar-footer">
     <div class="user-info">
       <div class="user-avatar"><?= strtoupper(mb_substr($_SESSION['prenom'], 0, 1)) ?></div>
       <div>
         <div class="user-name"><?= $nom_bailleur ?></div>
-        <div class="user-role">Bailleur</div>
+        <div class="user-role"><?= ucfirst(htmlspecialchars($_SESSION['role'] ?? 'Utilisateur')) ?></div>
       </div>
     </div>
+    <a href="index.php" style="display:block;margin-top:12px;padding:8px 14px;background:#C0392B;color:#fff;border-radius:6px;text-decoration:none;font-size:0.78rem;font-weight:600;text-align:center;">🚪 Se déconnecter</a>
   </div>
 </aside>
 
@@ -457,6 +555,7 @@ textarea { resize: vertical; min-height: 90px; }
 
     <!-- Filtres -->
     <div class="filters">
+
       <a href="?vue=liste&statut=tous"     class="filter-btn <?= $filtre_statut==='tous'     ? 'active' : '' ?>">Toutes</a>
       <a href="?vue=liste&statut=attente"  class="filter-btn <?= $filtre_statut==='attente'  ? 'active' : '' ?>">En attente</a>
       <a href="?vue=liste&statut=publiee"  class="filter-btn <?= $filtre_statut==='publiee'  ? 'active' : '' ?>">Publiées</a>
@@ -538,21 +637,39 @@ textarea { resize: vertical; min-height: 90px; }
             </td>
             <td>
               <div class="actions">
-                <?php if (in_array($a['statut'], ['attente','refusee'])): ?>
+                <?php if ($a['statut'] === 'attente'): ?>
                   <a href="?vue=modifier&id=<?= $a['id_propriete'] ?>" class="btn-sm btn-edit">✏️ Modifier</a>
-                <?php endif; ?>
-                <?php if ($a['statut'] !== 'retiree'): ?>
+                  <form method="POST" style="display:inline;" onsubmit="return confirm('Supprimer cette annonce ?')">
+                    <input type="hidden" name="action" value="supprimer">
+                    <input type="hidden" name="id_propriete" value="<?= $a['id_propriete'] ?>">
+                    <button class="btn-sm btn-delete" type="submit">🗑️ Supprimer</button>
+                  </form>
+
+                <?php elseif ($a['statut'] === 'publiee'): ?>
                   <form method="POST" style="display:inline;" onsubmit="return confirm('Retirer cette annonce ?')">
                     <input type="hidden" name="action" value="retirer">
                     <input type="hidden" name="id_propriete" value="<?= $a['id_propriete'] ?>">
                     <button class="btn-sm btn-retire" type="submit">🔒 Retirer</button>
                   </form>
+
+                <?php elseif ($a['statut'] === 'refusee'): ?>
+                  <form method="POST" style="display:inline;" onsubmit="return confirm('Supprimer cette notice ?')">
+                    <input type="hidden" name="action" value="supprimer">
+                    <input type="hidden" name="id_propriete" value="<?= $a['id_propriete'] ?>">
+                    <button class="btn-sm btn-delete" type="submit">🗑️ Supprimer</button>
+                  </form>
+
+                <?php elseif ($a['statut'] === 'retiree'): ?>
+                  <form method="POST" style="display:inline;" onsubmit="return confirm('Supprimer cette notice ?')">
+                    <input type="hidden" name="action" value="supprimer">
+                    <input type="hidden" name="id_propriete" value="<?= $a['id_propriete'] ?>">
+                    <button class="btn-sm btn-delete" type="submit">🗑️ Supprimer</button>
+                  </form>
+
+                <?php elseif ($a['statut'] === 'affectee'): ?>
+                  <span style="color:var(--gray);font-size:11px;">En cours de traitement</span>
+
                 <?php endif; ?>
-                <form method="POST" style="display:inline;" onsubmit="return confirm('Supprimer définitivement cette annonce ?')">
-                  <input type="hidden" name="action" value="supprimer">
-                  <input type="hidden" name="id_propriete" value="<?= $a['id_propriete'] ?>">
-                  <button class="btn-sm btn-delete" type="submit">🗑️</button>
-                </form>
               </div>
             </td>
           </tr>
@@ -651,9 +768,79 @@ textarea { resize: vertical; min-height: 90px; }
       </form>
     </div>
 
-    <?php endif; ?>
+    <?php elseif ($vue === 'modifier'):
+        $id_mod = (int)($_GET['id'] ?? 0);
+        $prop = null;
+        if ($id_mod > 0) {
+            $s = $db->prepare("SELECT * FROM proprietes WHERE id_propriete = ? AND id_bailleur = ?");
+            $s->execute([$id_mod, $id_bailleur]);
+            $prop = $s->fetch(PDO::FETCH_ASSOC);
+        }
+        if (!$prop) {
+            echo '<div class="alert alert-error">Propriété introuvable.</div>';
+        } else { ?>
+    <div class="form-card">
+      <div class="form-header">
+        <h2>Modifier l'annonce</h2>
+        <p>Modifiez les informations de votre bien.</p>
+      </div>
+      <form method="POST" enctype="multipart/form-data">
+        <input type="hidden" name="action" value="modifier">
+        <input type="hidden" name="id_propriete" value="<?= $prop['id_propriete'] ?>">
+        <div class="form-body">
+          <div class="form-grid">
+            <div class="form-group full">
+              <label>Titre <span class="req">*</span></label>
+              <input type="text" name="titre" value="<?= htmlspecialchars($prop['titre']) ?>" required>
+            </div>
+            <div class="form-group">
+              <label>Type de bien <span class="req">*</span></label>
+              <select name="type_bien" required>
+                <?php foreach ($type_labels as $val => $lbl): ?>
+                  <option value="<?= $val ?>" <?= $prop['type_bien']===$val ? 'selected' : '' ?>><?= $lbl ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Option <span class="req">*</span></label>
+              <select name="modele" required>
+                <option value="vente"    <?= $prop['modele']==='vente'    ? 'selected' : '' ?>>Vente</option>
+                <option value="location" <?= $prop['modele']==='location' ? 'selected' : '' ?>>Location</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Zone <span class="req">*</span></label>
+              <input type="text" name="zone" value="<?= htmlspecialchars($prop['zone']) ?>" required>
+            </div>
+            <div class="form-group">
+              <label>Superficie (m²)</label>
+              <input type="number" name="superficie" value="<?= $prop['superficie'] ?>" min="1" step="0.01">
+            </div>
+            <div class="form-group full">
+              <label>Prix (F CFA) <span class="req">*</span></label>
+              <input type="number" name="prix" value="<?= $prop['prix'] ?>" min="1" required>
+            </div>
+            <div class="form-group full">
+              <label>Description</label>
+              <textarea name="description"><?= htmlspecialchars($prop['description'] ?? '') ?></textarea>
+            </div>
+            <div class="form-group full">
+              <label>Nouvelle photo (optionnel)</label>
+              <input type="file" name="photo" accept="image/jpeg,image/png,image/webp">
+            </div>
+          </div>
+        </div>
+        <div class="form-footer">
+          <button type="submit" class="btn-gold">💾 Enregistrer</button>
+          <a href="?vue=liste" class="btn-outline">Annuler</a>
+        </div>
+      </form>
+    </div>
+    <?php } ?>
 
-  </div><!-- /content -->
+<?php endif; ?>
+
+</div><!-- /content -->
 </div><!-- /main -->
 
 </body>

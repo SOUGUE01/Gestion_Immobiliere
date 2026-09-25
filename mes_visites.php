@@ -2,12 +2,11 @@
 require_once 'init.php';
 
 // 1. Sécurité : accès client uniquement
-if (!isset($_SESSION['id']) || $_SESSION['role'] !== 'client') {
+if (!isset($_SESSION['id_utilisateur']) || $_SESSION['role'] !== 'client') {
     header('Location: connexion.php');
     exit;
 }
-
-$client_id = (int) $_SESSION['id'];
+$client_id = (int) $_SESSION['id_utilisateur'];
 
 // 2. Récupération des infos du client (pour le menu) et des visites
 $stmtUser = $db->prepare('SELECT nom, prenom FROM utilisateurs WHERE id_utilisateur = ?');
@@ -15,11 +14,15 @@ $stmtUser->execute([$client_id]);
 $client = $stmtUser->fetch();
 
 $stmt = $db->prepare("
-    SELECT dv.*, p.titre, p.zone, p.type_bien, p.modele, 
+    SELECT dv.*, 
+           COALESCE(p.titre, 'Propriété supprimée') AS titre,
+           COALESCE(p.zone, '-') AS zone,
+           COALESCE(p.type_bien, '-') AS type_bien,
+           COALESCE(p.modele, '-') AS modele,
            u_agent.nom AS agent_nom, u_agent.prenom AS agent_prenom, u_agent.telephone AS agent_tel,
            u_bailleur.nom AS bailleur_nom, u_bailleur.prenom AS bailleur_prenom
     FROM demandes_visite dv
-    INNER JOIN proprietes p ON p.id_propriete = dv.id_propriete
+    LEFT JOIN proprietes p ON p.id_propriete = dv.id_propriete
     LEFT JOIN utilisateurs u_agent ON u_agent.id_utilisateur = dv.id_agent
     LEFT JOIN utilisateurs u_bailleur ON u_bailleur.id_utilisateur = p.id_bailleur
     WHERE dv.id_client = ?
@@ -80,7 +83,7 @@ $visites = $stmt->fetchAll(PDO::FETCH_ASSOC);
     
     <div class="dash-sidebar-user">
       <span class="user-name"><?= htmlspecialchars(($client['prenom'] ?? '') . ' ' . ($client['nom'] ?? 'Client')) ?></span>
-      <a href="connexion.php" class="btn-deconnexion">Se déconnecter</a>
+    
     </div>
   </aside>
 

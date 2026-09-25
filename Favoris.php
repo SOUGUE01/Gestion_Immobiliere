@@ -3,12 +3,11 @@
 require_once 'init.php';
 
 // 2. Sécurité de session
-if (!isset($_SESSION['id']) || $_SESSION['role'] !== 'client') {
+if (!isset($_SESSION['id_utilisateur']) || $_SESSION['role'] !== 'client') {
     header('Location: connexion.php');
     exit;
 }
-
-$client_id = (int) $_SESSION['id'];
+$client_id = (int) $_SESSION['id_utilisateur'];
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TRAITEMENT DE LA SUPPRESSION DU FAVORI
@@ -101,7 +100,6 @@ $favoris = $stmtFavs->fetchAll();
     </ul>
     <div class="dash-sidebar-user">
       <span class="user-name"><?= htmlspecialchars(($client['prenom'] ?? '') . ' ' . ($client['nom'] ?? '')) ?></span>
-      <a href="connexion.php" class="btn-deconnexion">Se déconnecter</a>
     </div>
   </aside>
 

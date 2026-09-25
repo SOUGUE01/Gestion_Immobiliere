@@ -2,7 +2,7 @@
 $page_actuelle = basename($_SERVER['PHP_SELF']);
 
 // On vérifie l'état de la connexion (La session est déjà lancée par init.php)
-$est_connecte = isset($_SESSION['id']);
+$est_connecte = isset($_SESSION['id_utilisateur']);
 
 // Liens conditionnels
 $lien_demandes = $est_connecte ? 'Demande.php' : 'connexion.php';
@@ -15,6 +15,9 @@ $lien_favoris  = $est_connecte ? 'Favoris.php' : 'connexion.php';
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>Habitat Horizon</title>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
@@ -214,7 +217,6 @@ $lien_favoris  = $est_connecte ? 'Favoris.php' : 'connexion.php';
     <li><a href="index.php" class="<?= $page_actuelle === 'index.php' ? 'active' : '' ?>">Accueil</a></li>
     <li><a href="<?= $lien_demandes ?>" class="<?= $page_actuelle === 'Demande.php' ? 'active' : '' ?>">Demandes</a></li>
     <li><a href="<?= $lien_favoris ?>" class="<?= $page_actuelle === 'Favoris.php' ? 'active' : '' ?>">Favoris</a></li>
-    <li><a href="service.php" class="<?= $page_actuelle === 'service.php' ? 'active' : '' ?>">Service client</a></li>
   </ul>
 
   <a href="connexion.php" class="nav-connexion">Connexion</a>
@@ -228,7 +230,6 @@ $lien_favoris  = $est_connecte ? 'Favoris.php' : 'connexion.php';
   <a href="index.php">Accueil</a>
   <a href="<?= $lien_demandes ?>">Demandes</a>
   <a href="<?= $lien_favoris ?>">Favoris</a>
-  <a href="service.php">Service client</a>
   <a href="connexion.php" class="mobile-connexion">Connexion</a>
 </div>
 

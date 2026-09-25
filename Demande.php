@@ -1,12 +1,11 @@
 <?php
 require_once 'init.php';
 
-if (!isset($_SESSION['id']) || $_SESSION['role'] !== 'client') {
+if (!isset($_SESSION['id_utilisateur']) || $_SESSION['role'] !== 'client') {
     header('Location: connexion.php');
     exit;
 }
-
-$id_client = (int)$_SESSION['id'];
+$id_client = (int)$_SESSION['id_utilisateur'];
 
 $id_propriete = (int)($_GET['id'] ?? 0);
 
@@ -17,7 +16,7 @@ if ($id_propriete <= 0) {
    //RÉCUPÉRATION DE LA PROPRIÉTÉ AVEC GESTION DES DEUX SOURCES D'IMAGE
 $stmt = $db->prepare("
 SELECT p.*, 
-       CONCAT('uploads/proprietes/', COALESCE(ph.chemin_photo, p.image_url)) AS photo
+       COALESCE(ph.chemin_photo, p.image_url) AS photo
 FROM proprietes p
 LEFT JOIN photos ph 
        ON ph.id_propriete = p.id_propriete 
@@ -37,16 +36,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $date_souhaitee = $_POST['date_souhaitee'];
 
     // 1. Récupérer l'agent affecté au client
-    $stmtAgent = $db->prepare("SELECT id_agent FROM affectations WHERE id_client = ? LIMIT 1");
-    $stmtAgent->execute([$id_client]);
-    $affectation = $stmtAgent->fetch(PDO::FETCH_ASSOC);
+    $stmtAgent = $db->prepare("SELECT id_agent FROM utilisateurs WHERE id_utilisateur = ? AND role = 'client'");
+$stmtAgent->execute([$id_client]);
+$affectation = $stmtAgent->fetch(PDO::FETCH_ASSOC);
 
-    // 2. Vérifier si l'affectation existe
-    if (!$affectation) {
-        die('Erreur : Aucun agent ne vous est affecté. Impossible de faire une demande de visite.');
-    }
+if (!$affectation || empty($affectation['id_agent'])) {
+    die('Erreur : Aucun agent ne vous est affecté. Contactez le manager.');
+}
 
-    $id_agent = $affectation['id_agent'];
+$id_agent = $affectation['id_agent'];
 
     // 3. Insérer la demande de visite
     $insert = $db->prepare("

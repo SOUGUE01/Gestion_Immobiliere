@@ -11,19 +11,18 @@ require_once 'header.php';
 try {
   // 1. Base de la requête
   $sql = 'SELECT p.id_propriete, p.titre, p.type_bien, p.zone, p.prix, p.modele, p.superficie,
-                 CONCAT("uploads/proprietes/", COALESCE(ph.chemin_photo, p.image_url)) AS photo
-          FROM proprietes p
-          LEFT JOIN photos ph ON ph.id_propriete = p.id_propriete AND ph.est_principale = 1
-          WHERE p.statut = "publiee"';
+               COALESCE(ph.chemin_photo, p.image_url) AS photo
+        FROM proprietes p
+        LEFT JOIN photos ph ON ph.id_propriete = p.id_propriete AND ph.est_principale = 1
+        WHERE p.statut = "publiee"';
 
   $params = [];
 
   // 2. Ajout dynamique des conditions
   if (!empty($_GET['type'])) {
-      $sql .= ' AND p.type_bien = :type';
-      $params['type'] = $_GET['type'];
-  }
-
+    $sql .= ' AND p.type_bien = :type';
+    $params['type'] = $_GET['type'];
+}
   if (!empty($_GET['option'])) {
       $sql .= ' AND p.modele = :option';
       $params['option'] = $_GET['option'];
@@ -49,7 +48,7 @@ try {
 /* ============================================================
    SESSION USER
 ============================================================ */
-$est_logge = isset($_SESSION['id']);
+$est_logge = false; // force toujours vers connexion
 
 $action_favori = $est_logge ? 'ajouter_favori.php?id=' : 'connexion.php';
 $action_visite = $est_logge ? 'faire_demande.php?id=' : 'connexion.php';
@@ -133,7 +132,7 @@ function typeBienIconIndex($t) {
 
   /* ===== BARRE DE RECHERCHE FILTRE ===== */
   .search-bar-wrap { background: #F2EFE9; padding: 40px 5%; border-bottom: 1px solid #e0dbd3; }
-  .search-bar { max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1fr 1fr 1fr auto; gap: 12px; align-items: end; }
+  .search-bar { max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 12px; align-items: end; }
   .search-field { display: flex; flex-direction: column; gap: 6px; }
   .search-field label { font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: #6B6B6B; }
   
@@ -235,13 +234,20 @@ function typeBienIconIndex($t) {
     <div class="search-field">
       <label for="type">Type de bien</label>
       <select name="type" id="type">
-        <option value="">Tous les types</option>
-        <option value="terrain">Terrain</option>
-        <option value="appartement">Appartement</option>
-        <option value="villa">Villa</option>
-        <option value="batiment">Bâtiment</option>
-        <option value="commerce">Commerce</option>
-      </select>
+  <option value="">Tous les types</option>
+  <optgroup label="Villa">
+    <option value="villa">Villa (plain-pied)</option>
+    <option value="r_plus_1">Villa R+1</option>
+    <option value="r_plus_2">Villa R+2</option>
+    <option value="r_plus_3">Villa R+3</option>
+  </optgroup>
+  <optgroup label="Autres">
+    <option value="appartement">Appartement</option>
+    <option value="terrain">Terrain</option>
+    <option value="commerce">Commerce</option>
+    <option value="batiment">Bâtiment</option>
+  </optgroup>
+</select>
     </div>
     <div class="search-field">
       <label for="option">Option</label>
@@ -254,10 +260,6 @@ function typeBienIconIndex($t) {
     <div class="search-field">
       <label for="zone">Quartier / Zone</label>
       <input type="text" name="zone" id="zone" placeholder="Ex: Ouaga 2000, Pissy...">
-    </div>
-    <div class="search-field">
-      <label style="visibility:hidden">Pays</label>
-      <input type="text" disabled placeholder="Burkina Faso" style="background:#f4f4f4; color:#999;">
     </div>
     <button type="submit" class="btn-search">
       <i class="fas fa-search"></i> Filtrer
@@ -279,12 +281,12 @@ function typeBienIconIndex($t) {
         </div>
       <?php else: ?>
         <?php foreach($dernieres_annonces as $p): ?>
-        <div class="prop-card">
-          <div>
-            <div class="prop-img">
+        <div class="prop-card" onclick="window.location='propriete_detail.php?id=<?= $p['id_propriete'] ?>&from=index'" style="cursor:pointer;">
+  <div>
+    <div class="prop-img">
               <?php if(!empty($p['photo'])): ?>
-                <img src="<?= htmlspecialchars($p['photo']) ?>" alt="">
-              <?php else: ?>
+  <img src="<?= htmlspecialchars(ltrim($p['photo'], '/')) ?>" alt="">
+<?php else: ?>
                 <div class="prop-img-placeholder">
                   <i class="fas <?= typeBienIconIndex($p['type_bien']) ?>"></i>
                 </div>
@@ -339,9 +341,6 @@ function typeBienIconIndex($t) {
   <div class="cta-btns">
     <a href="inscription.php?role=bailleur" class="btn-or">
       <i class="fas fa-plus"></i> Déposer une annonce
-    </a>
-    <a href="contact.php" class="btn-outline">
-      <i class="fas fa-phone"></i> Nous contacter
     </a>
   </div>
 </section>

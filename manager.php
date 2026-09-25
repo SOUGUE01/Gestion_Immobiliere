@@ -1,202 +1,114 @@
 <?php
 // 1. Initialisation unique (session + connexion BDD)
-
 require_once 'init.php';
 
+$db->query("DELETE FROM notifications WHERE date_creation < DATE_SUB(NOW(), INTERVAL 7 DAY)");
 
+$notifs = $db->query("SELECT * FROM notifications WHERE destinataire = 'manager' AND lu = 0 ORDER BY date_creation DESC")->fetchAll(PDO::FETCH_ASSOC);
+$nb_notifs = count($notifs);
 
-// =============================================
+if (isset($_GET['lire_notif'])) {
+    $db->query("UPDATE notifications SET lu = 1 WHERE destinataire = 'manager'");
+    header("Location: manager.php");
+    exit;
+}
 
-// TRAITEMENT DES ACTIONS POST
+if (!isset($_SESSION['id_utilisateur']) || $_SESSION['role'] !== 'manager') {
+    header("Location: connexion.php");
+    exit;
+}
 
-// =============================================
+//bloc qui vérifie si la session existe et récupère le nom et prénom du manager connecté.
+
+if (isset($_SESSION['id_utilisateur'])) {
+    // Requête pour récupérer le nom, prénom et le rôle
+    $stmt = $db->prepare("SELECT nom, prenom, role FROM utilisateurs WHERE id_utilisateur = ?");
+    $stmt->execute([$_SESSION['id_utilisateur']]);
+    $user_connecte = $stmt->fetch(PDO::FETCH_ASSOC);
+} else {
+    // Si pas de session, on renvoie à la page de connexion
+    header("Location: connexion.php");
+    exit;
+}
 
 $message = "";
 
-
-
+// --- SEUL ET UNIQUE BLOC DE TRAITEMENT ---
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
+    $action = $_POST['action'];
 
-
-
-    // --- Ajouter un utilisateur ---
-
-    if ($_POST['action'] === 'ajouter_utilisateur') {
-
-        $nom      = htmlspecialchars(trim($_POST['nom']));
-
-        $prenom   = htmlspecialchars(trim($_POST['prenom']));
-
-        $email    = htmlspecialchars(trim($_POST['email']));
-
-        $role     = htmlspecialchars(trim($_POST['role']));
-
-        $tel      = htmlspecialchars(trim($_POST['telephone'] ?? ''));
-
-        $mdp      = password_hash(trim($_POST['mot_de_passe']), PASSWORD_DEFAULT);
-
-
-
-        if ($nom && $prenom && $email && $role) {
-
-            $stmt = $db->prepare("INSERT INTO utilisateurs (nom, prenom, email, mot_de_passe, role, telephone) VALUES (?, ?, ?, ?, ?, ?)");
-
-            $stmt->execute([$nom, $prenom, $email, $mdp, $role, $tel]);
-
-            $message = "✅ Utilisateur ajouté avec succès.";
-
-        } else {
-
-            $message = "❌ Veuillez remplir tous les champs obligatoires.";
-
+    // 1. Gestion des propriétés (Affecter, Publier, Refuser)
+    if ($action === 'gerer_propriete') {
+        $id_prop = (int) $_POST['id'];
+        $choix   = $_POST['choix'];
+        if ($choix === 'affecter') {
+            $stmt = $db->prepare("UPDATE proprietes SET id_agent = ?, statut = 'affectee' WHERE id_propriete = ?");
+            $stmt->execute([(int)$_POST['agent_id'], $id_prop]);
+        } elseif ($choix === 'publier') {
+            $stmt = $db->prepare("UPDATE proprietes SET statut = 'publiee', id_agent = NULL WHERE id_propriete = ?");
+            $stmt->execute([$id_prop]);
+        } elseif ($choix === 'refuser') {
+            $stmt = $db->prepare("UPDATE proprietes SET statut = 'refusee', commentaire = ? WHERE id_propriete = ?");
+            $stmt->execute([htmlspecialchars(trim($_POST['commentaire'] ?? '')), $id_prop]);
         }
-
     }
 
-
-
-    // --- Supprimer un utilisateur ---
-
-    if ($_POST['action'] === 'supprimer_utilisateur') {
-
-        $id = (int) $_POST['id'];
-
-        $stmt = $db->prepare("DELETE FROM utilisateurs WHERE id_utilisateur = ?");
-
-        $stmt->execute([$id]);
-
+    // 2. Utilisateurs
+    elseif ($action === 'ajouter_utilisateur') {
+        $mdp = password_hash(trim($_POST['mot_de_passe']), PASSWORD_DEFAULT);
+        $stmt = $db->prepare("INSERT INTO utilisateurs (nom, prenom, email, mot_de_passe, role, telephone) VALUES (?, ?, ?, ?, ?, ?)");
+        $stmt->execute([htmlspecialchars($_POST['nom']), htmlspecialchars($_POST['prenom']), htmlspecialchars($_POST['email']), $mdp, htmlspecialchars($_POST['role']), htmlspecialchars($_POST['telephone'] ?? '')]);
+        $message = "✅ Utilisateur ajouté.";
+    }
+    elseif ($action === 'supprimer_utilisateur') {
+        $db->prepare("DELETE FROM utilisateurs WHERE id_utilisateur = ?")->execute([(int)$_POST['id']]);
         $message = "🗑️ Utilisateur supprimé.";
-
     }
-
-
-
-    // --- Modifier un utilisateur ---
-
-    if ($_POST['action'] === 'modifier_utilisateur') {
-
-        $id     = (int) $_POST['id'];
-
-        $nom    = htmlspecialchars(trim($_POST['nom']));
-
-        $prenom = htmlspecialchars(trim($_POST['prenom']));
-
-        $email  = htmlspecialchars(trim($_POST['email']));
-
-        $role   = htmlspecialchars(trim($_POST['role']));
-
-        $tel    = htmlspecialchars(trim($_POST['telephone'] ?? ''));
-
+    elseif ($action === 'modifier_utilisateur') {
         $stmt = $db->prepare("UPDATE utilisateurs SET nom=?, prenom=?, email=?, role=?, telephone=? WHERE id_utilisateur=?");
-
-        $stmt->execute([$nom, $prenom, $email, $role, $tel, $id]);
-
+        $stmt->execute([htmlspecialchars($_POST['nom']), htmlspecialchars($_POST['prenom']), htmlspecialchars($_POST['email']), htmlspecialchars($_POST['role']), htmlspecialchars($_POST['telephone'] ?? ''), (int)$_POST['id']]);
         $message = "✏️ Utilisateur modifié.";
-
     }
 
-
-
-    // --- Valider une propriété (attente → publiee) ---
-
-    if ($_POST['action'] === 'valider_propriete') {
-
-        $id = (int) $_POST['id'];
-
-        $stmt = $db->prepare("UPDATE proprietes SET statut = 'publiee' WHERE id_propriete = ?");
-
-        $stmt->execute([$id]);
-
+    // 3. Propriétés (Statuts)
+    elseif ($action === 'valider_propriete') {
+        $db->prepare("UPDATE proprietes SET statut = 'publiee' WHERE id_propriete = ?")->execute([(int)$_POST['id']]);
         $message = "✅ Propriété publiée.";
-
     }
-
-
-
-    // --- Retirer une propriété ---
-
-    if ($_POST['action'] === 'retirer_propriete') {
-
-        $id = (int) $_POST['id'];
-
-        $stmt = $db->prepare("UPDATE proprietes SET statut = 'retiree' WHERE id_propriete = ?");
-
-        $stmt->execute([$id]);
-
+    elseif ($action === 'retirer_propriete') {
+        $db->prepare("UPDATE proprietes SET statut = 'retiree' WHERE id_propriete = ?")->execute([(int)$_POST['id']]);
         $message = "🚫 Propriété retirée.";
-
     }
-
-
-
-    // --- Refuser une propriété ---
-
-    if ($_POST['action'] === 'refuser_propriete') {
-
-        $id          = (int) $_POST['id'];
-
-        $commentaire = htmlspecialchars(trim($_POST['commentaire'] ?? ''));
-
-        $stmt = $db->prepare("UPDATE proprietes SET statut = 'refusee', commentaire = ? WHERE id_propriete = ?");
-
-        $stmt->execute([$commentaire, $id]);
-
+    elseif ($action === 'refuser_propriete') {
+        $db->prepare("UPDATE proprietes SET statut = 'refusee', commentaire = ? WHERE id_propriete = ?")->execute([htmlspecialchars($_POST['commentaire']), (int)$_POST['id']]);
         $message = "❌ Propriété refusée.";
-
     }
+    elseif ($action === 'affecter') {
+    $agent_id  = (int)$_POST['agent_id'];
+    $client_id = (int)$_POST['client_id'];
 
+    // Table utilisateurs
+    $db->prepare("UPDATE utilisateurs SET id_agent = ? WHERE id_utilisateur = ? AND role = 'client'")
+       ->execute([$agent_id, $client_id]);
 
+    // Table affectations
+    $db->prepare("
+        INSERT INTO affectations (id_client, id_agent) 
+        VALUES (?, ?)
+        ON DUPLICATE KEY UPDATE id_agent = VALUES(id_agent), date_affectation = NOW()
+    ")->execute([$client_id, $agent_id]);
 
-    // --- Affecter un client à un agent ---
-
-    if ($_POST['action'] === 'affecter') {
-
-        $client_id = (int) $_POST['client_id'];
-
-        $agent_id  = (int) $_POST['agent_id'];
-
-
-
-        $stmt = $db->prepare("
-
-            UPDATE utilisateurs 
-
-            SET id_agent = ?
-
-            WHERE id_utilisateur = ? AND role = 'client'
-
-        ");
-
-
-
-        $stmt->execute([$agent_id, $client_id]);
-
-
-
-        $message = "🔗 Client affecté à l'agent avec succès.";
-
-    }
-    // --- Affecter une propriété à un agent ---
-    if ($_POST['action'] === 'affecter_propriete') {
-        $id_prop  = (int) $_POST['id'];
-        $agent_id = (int) $_POST['agent_id'];
-        $stmt = $db->prepare("UPDATE proprietes SET id_agent = ?, statut = 'affectee' WHERE id_propriete = ?");
-        $stmt->execute([$agent_id, $id_prop]);
-        $message = "✅ Propriété affectée à l'agent.";
-    }
-// --- Affecter une propriété à un agent ---
-if ($_POST['action'] === 'affecter_propriete') {
-    $id_prop = (int) $_POST['id'];
-    $agent_id = (int) $_POST['agent_id'];
-    
-    $stmt = $db->prepare("UPDATE proprietes SET id_agent = ?, statut = 'affectee' WHERE id_propriete = ?");
-    $stmt->execute([$agent_id, $id_prop]);
-    
-    $message = "✅ Propriété affectée à l'agent.";
+    $message = "🔗 Client affecté.";
 }
+    elseif ($action === 'affecter_propriete') {
+        $db->prepare("UPDATE proprietes SET id_agent = ?, statut = 'affectee' WHERE id_propriete = ?")->execute([(int)$_POST['agent_id'], (int)$_POST['id_propriete']]);
+        $message = "✅ Propriété affectée.";
+    }
 
+    // Redirection finale pour éviter le re-traitement
+    header("Location: manager.php");
+    exit;
 }
-
 
 
 // =============================================
@@ -214,6 +126,11 @@ $nb_proprietes   = $db->query("SELECT COUNT(*) FROM proprietes")->fetchColumn();
 $nb_visites      = $db->query("SELECT COUNT(*) FROM demandes_visite")->fetchColumn();
 
 $nb_en_attente   = $db->query("SELECT COUNT(*) FROM proprietes WHERE statut = 'attente'")->fetchColumn();
+
+$nb_retirees = $db->query("SELECT COUNT(*) FROM proprietes WHERE statut = 'retiree'")->fetchColumn();
+
+$nb_refusees = $db->query("SELECT COUNT(*) FROM proprietes WHERE statut = 'refusee'")->fetchColumn();
+
 
 $nb_users_actifs = $db->query("SELECT COUNT(*) FROM utilisateurs WHERE role IN ('client','bailleur','agent')")->fetchColumn();
 
@@ -278,26 +195,18 @@ $utilisateurs = $stmt_users->fetchAll(PDO::FETCH_ASSOC);
 
 
 // Clients et Agents pour affectation
-
-$clients = $db->query("SELECT id_utilisateur, nom, prenom FROM utilisateurs WHERE role = 'client'")->fetchAll(PDO::FETCH_ASSOC);
-
-$agents  = $db->query("SELECT id_utilisateur, nom, prenom FROM utilisateurs WHERE role = 'agent'")->fetchAll(PDO::FETCH_ASSOC);
-
-// Clients et Agents pour affectation
 $clients = $db->query("SELECT id_utilisateur, nom, prenom FROM utilisateurs WHERE role = 'client'")->fetchAll(PDO::FETCH_ASSOC);
 $agents  = $db->query("SELECT id_utilisateur, nom, prenom FROM utilisateurs WHERE role = 'agent'")->fetchAll(PDO::FETCH_ASSOC);
+
 
 // --- ICI : AJOUTE CE BLOC ---
 $toutes_proprietes = $db->query("SELECT id_propriete, titre FROM proprietes WHERE statut IN ('attente', 'publiee')")->fetchAll(PDO::FETCH_ASSOC);
 // ----------------------------
 
-// Filtre propriétés
-$filtre_statut    = isset($_GET['statut']) ? $_GET['statut'] : 'Toutes';
-
 
 // Filtre propriétés
 
-$filtre_statut    = isset($_GET['statut']) ? $_GET['statut'] : 'Toutes';
+$filtre_statut = isset($_GET['statut']) ? $_GET['statut'] : 'Toutes';
 
 // Modifie cette ligne pour inclure la table documents
 // Remplace ton bloc $sql_proprietes actuel par celui-ci :
@@ -314,11 +223,8 @@ $sql_proprietes = "
 $params_proprietes = [];
 
 if ($filtre_statut !== 'Toutes') {
-
     $sql_proprietes .= " AND p.statut = ?";
-
     $params_proprietes[] = strtolower($filtre_statut);
-
 }
 
 $stmt_proprietes = $db->prepare($sql_proprietes);
@@ -370,7 +276,8 @@ $data_donut   = json_encode(count($types_biens) ? array_column($types_biens, 'to
     <title>Manager Immobilier</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
-        *{
+       html { scroll-behavior: smooth; }
+*{
 margin:0;
 padding:0;
 box-sizing:border-box;
@@ -385,6 +292,18 @@ background:#f4f6f9;
 display:flex;
 }
 
+.main{
+margin-left:250px;
+padding:20px;
+width:calc(100% - 250px);
+overflow-x:hidden;
+box-sizing:border-box;
+}
+
+section {
+scroll-margin-top: 20px;
+}
+
 .sidebar{
 width:250px;
 height:100vh;
@@ -392,6 +311,7 @@ background:#1e293b;
 color:white;
 padding:20px;
 position:fixed;
+overflow-y:auto;
 }
 
 .sidebar h2{
@@ -418,14 +338,21 @@ color:#60a5fa;
 .main{
 margin-left:250px;
 padding:20px;
-width:100%;
+width:calc(100% - 250px);
+overflow-x:hidden;
+box-sizing:border-box;
+}
+
+section {
+scroll-margin-top: 20px;
 }
 
 .cards{
 display:grid;
-grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
-gap:20px;
+grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+gap:16px;
 margin-bottom:30px;
+width:100%;
 }
 
 .card{
@@ -444,8 +371,10 @@ margin-bottom:10px;
 .chart-container{
 display:grid;
 grid-template-columns:1fr 1fr;
-gap:20px;
+gap:16px;
 margin-bottom:30px;
+width:100%;
+max-width:100%;
 }
 
 .chart-box{
@@ -604,31 +533,146 @@ width:90%;
 }
 ```
 
+.sidebar {
+        width: 250px;
+        height: 100vh;
+        background: #1e293b;
+        color: white;
+        padding: 20px;
+        position: fixed;
+        display: flex;             /* Active Flexbox */
+        flex-direction: column;    /* Empile les éléments */
+    }
+    .sidebar-menu {
+        flex-grow: 1;              /* Prend tout l'espace disponible */
+        list-style: none;
+        padding: 0;
+    }
+    .user-profile {
+        text-align: center;
+        padding-bottom: 20px;
+        border-bottom: 1px solid #334155;
+        margin-bottom: 20px;
+    }
+    .logout-btn {
+        margin-top: auto;          /* Pousse le bouton vers le bas */
+        padding-top: 20px;
+        border-top: 1px solid #334155;
+    }
+
+    
+
+.table{
+    width:100%;
+    border-collapse:collapse;
+    table-layout:fixed;
+}
+
+.table th,
+.table td{
+    border:1px solid #ddd;
+    padding:8px;
+    text-align:center;
+    vertical-align:middle;
+    word-wrap:break-word;
+}
+
+.col-actions{
+    width:140px;
+}
+
+.table td:last-child{
+    width:140px;
+}
+
+.col-doc{
+    width:170px;
+}
+
+.col-doc a{
+    display:block;
+    width:100%;
+    box-sizing:border-box;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+}
+
     </style>
 </head>
 <body>
 
 <div class="container">
-
-    <!-- ========== SIDEBAR ========== -->
-    <div class="sidebar">
-        <h2>Manager</h2>
-        <ul>
-            <li><a href="#dashboard">📊 Tableau de bord</a></li>
-            <li><a href="#users">👥 Utilisateurs</a></li>
-            <li><a href="#assign">🔗 Affectation</a></li>
-            <li><a href="#ads">🏠 Propriétés</a></li>
-        </ul>
+<div class="sidebar">
+<div class="user-profile">
+        <p style="font-size: 0.7rem; color: #94a3b8; margin:0;">
+            <?= ucfirst(htmlspecialchars($user_connecte['role'])) ?> connecté :
+        </p>
+        
+        <h4 style="margin: 5px 0 0 0; color: #fff;">
+            <?= htmlspecialchars($user_connecte['prenom'] . ' ' . $user_connecte['nom']) ?>
+        </h4>
     </div>
+
+    <!-- Menu -->
+    <ul class="sidebar-menu">
+    <li>
+    <ul class="sidebar-menu">
+    <li><a href="#dashboard" style="scroll-behavior:smooth;">📊 Tableau de bord</a></li>
+    <li>
+        <a href="#notifications" style="position:relative;scroll-behavior:smooth;">
+            🔔 Notifications
+            <?php if ($nb_notifs > 0): ?>
+                <span style="position:absolute;top:-4px;right:-4px;background:red;color:white;border-radius:50%;width:18px;height:18px;font-size:10px;display:flex;align-items:center;justify-content:center;font-weight:bold;"><?= $nb_notifs ?></span>
+            <?php endif; ?>
+        </a>
+    </li>
+        <li><a href="#users">👥 Utilisateurs</a></li>
+        <li><a href="#assign">🔗 Affectation</a></li>
+        <li><a href="manager.php">🏠 Propriétés</a></li>
+    </ul>
+
+    <!-- Déconnexion en bas -->
+    <div class="logout-btn">
+        <a href="index.php" style="color: #f87171; text-decoration: none; font-weight: bold;">
+            🚪 Se déconnecter
+        </a>
+    </div>
+</div>
 
     <!-- ========== CONTENU PRINCIPAL ========== -->
     <div class="main">
 
-        <?php if ($message): ?>
-            <div class="alert"><?= $message ?></div>
-        <?php endif; ?>
+    <?php if ($message && strpos($message, 'retirée') === false): ?>
+    <div class="alert"><?= $message ?></div>
+<?php endif; ?>
 
         <!-- ===== TABLEAU DE BORD ===== -->
+        <section id="notifications" style="<?= $nb_notifs === 0 ? 'display:none;' : '' ?>">
+    <div class="section" style="border-left: 4px solid red; margin-bottom:20px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <h2>🔔 Notifications <span style="color:red;">(<?= $nb_notifs ?>)</span></h2>
+            <?php if ($nb_notifs > 0): ?>
+                <a href="?lire_notif=1" class="btn btn-primary" style="font-size:12px;">Tout marquer lu</a>
+            <?php endif; ?>
+        </div>
+        <?php if (empty($notifs)): ?>
+            <p style="color:gray;">Aucune nouvelle notification.</p>
+        <?php else: ?>
+            <?php foreach ($notifs as $n): ?>
+            <div style="background:#fff3cd;border:1px solid #ffc107;border-radius:8px;padding:12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">
+                <div>
+                    <span style="font-size:0.85rem;">🏠 <?= htmlspecialchars($n['message']) ?></span><br>
+                    <small style="color:gray;"><?= date('d/m/Y H:i', strtotime($n['date_creation'])) ?> — expire dans <?= 7 - (int)floor((time() - strtotime($n['date_creation'])) / 86400) ?> jour(s)</small>
+                </div>
+                <?php if ($n['id_propriete']): ?>
+                    <a href="manager.php?statut=publiee" onclick="localStorage.setItem('highlight_prop','<?= $n['id_propriete'] ?>');" class="btn btn-primary" style="font-size:11px;white-space:nowrap;margin-left:10px;">Voir</a>
+<?php endif; ?>
+            </div>
+            <?php endforeach; ?>
+        <?php endif; ?>
+    </div>
+</section>
         <section id="dashboard">
             <h1>📊 Tableau de bord</h1>
             <div class="cards">
@@ -636,6 +680,11 @@ width:90%;
                     <h2><?= (int)$nb_proprietes ?></h2>
                     <p>Propriétés</p>
                 </div>
+                <div class="card">
+    <h2><?= (int)$nb_retirees ?></h2>
+    <p>Retirées</p>
+</div>
+
                 <div class="card">
                     <h2><?= (int)$nb_visites ?></h2>
                     <p>Demandes de visite</p>
@@ -651,13 +700,13 @@ width:90%;
             </div>
 
             <div class="chart-container">
-                <div class="chart-box">
-                    <canvas id="barChart"></canvas>
-                </div>
-                <div class="chart-box">
-                    <canvas id="donutChart"></canvas>
-                </div>
-            </div>
+    <div class="chart-box">
+        <canvas id="barChart"></canvas>
+    </div>
+    <div class="chart-box">
+        <canvas id="donutChart"></canvas>
+    </div>
+</div>
 
             <div class="section">
                 <h2>Propriétés en attente</h2>
@@ -685,7 +734,7 @@ width:90%;
         <!-- ===== GESTION UTILISATEURS ===== -->
         <section id="users" class="section">
             <h2>👥 Gestion des utilisateurs</h2>
-            <form method="GET" action="#users" class="search-box">
+            <form method="GET" action="manager.php" class="search-box">
                 <input type="text" name="recherche" placeholder="Recherche nom / email"
                        value="<?= htmlspecialchars($recherche) ?>">
                 <select name="role">
@@ -741,7 +790,7 @@ width:90%;
 
         <section id="assign" class="section">
     <h2>🔗 Affectation Clients - Agents</h2>
-    <form method="POST" action="#assign">
+    <form method="POST" action="manager.php">
         <input type="hidden" name="action" value="affecter">
         <div class="assign">
             <div class="list-box">
@@ -781,7 +830,7 @@ width:90%;
 
 <section id="assign-props" class="section">
     <h2>🏠 Affectation Propriétés - Agents</h2>
-    <form method="POST" action="#assign-props">
+    <form method="POST" action="manager.php">
         <input type="hidden" name="action" value="affecter_propriete">
         <div class="assign">
             <div class="list-box">
@@ -822,7 +871,7 @@ width:90%;
         <!-- ===== GESTION PROPRIÉTÉS ===== -->
         <section id="ads" class="section">
             <h2>🏠 Gestion des propriétés</h2>
-            <form method="GET" action="#ads" style="margin-bottom:10px">
+            <form method="GET" action="manager.php" style="margin-bottom:10px">
                 <select name="statut" onchange="this.form.submit()">
                     <?php foreach (['Toutes','attente','affectee','publiee','refusee','retiree'] as $s): ?>
                         <option value="<?= $s ?>" <?= $filtre_statut === $s ? 'selected' : '' ?>>
@@ -832,75 +881,77 @@ width:90%;
                 </select>
             </form>
 
-            <table>
-    <tr>
-        <th>Titre</th>
-        <th>Type</th>
-        <th>Modèle</th>
-        <th>Zone</th>
-        <th>Prix</th>
-        <th>Bailleur</th>
-        <th>Document</th> <th>Statut</th>
-        <th>Actions</th>
-    </tr>
-    <?php if ($proprietes): ?>
-        <?php foreach ($proprietes as $p): ?>
+            <table class="table">
+            <thead>
         <tr>
-            <td><?= htmlspecialchars($p['titre']) ?></td>
-            <td><?= htmlspecialchars($p['type_bien']) ?></td>
-            <td><?= htmlspecialchars($p['modele']) ?></td>
-            <td><?= htmlspecialchars($p['zone']) ?></td>
-            <td><?= number_format($p['prix'], 0, ',', ' ') ?></td>
-            <td><?= htmlspecialchars($p['nom_bailleur']) ?></td>
-            
-<td>
-    <?php if (!empty($p['chemin_document'])): ?>
-        <a href="<?= htmlspecialchars($p['chemin_document']) ?>" 
-           target="_blank" 
-           class="btn btn-primary" 
-           style="font-size:10px; display:inline-block; margin-bottom:5px;">
-           👁️ <?= htmlspecialchars($p['nom_original'] ?? 'Ouvrir') ?>
-        </a>
-    <?php else: ?>
-        <span style="color:gray; font-size:12px;">Aucun</span>
-    <?php endif; ?>
-</td>
-
-            <td><?= ucfirst(htmlspecialchars($p['statut'])) ?></td>
-            
-            <td>
-                <?php if ($p['statut'] === 'attente'): ?>
-                    <form method="POST" style="display:inline">
-                        <input type="hidden" name="action" value="affecter_propriete">
-                        <input type="hidden" name="id" value="<?= $p['id_propriete'] ?>">
-                        <select name="agent_id" required style="padding:5px;">
-                            <?php foreach ($agents as $a): ?>
-                                <option value="<?= $a['id_utilisateur'] ?>"><?= $a['prenom'] ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                        <button type="submit" class="btn btn-success" style="padding:5px;">Affecter</button>
-                    </form>
-
-                    <form method="POST" style="display:inline">
-                        <input type="hidden" name="action" value="valider_propriete">
-                        <input type="hidden" name="id" value="<?= $p['id_propriete'] ?>">
-                        <button type="submit" class="btn btn-primary" style="padding:5px;">Publier</button>
-                    </form>
-                <?php endif; ?>
-
-                <?php if ($p['statut'] === 'publiee'): ?>
-                    <form method="POST" style="display:inline" onsubmit="return confirm('Retirer cette propriété ?')">
-                        <input type="hidden" name="action" value="retirer_propriete">
-                        <input type="hidden" name="id" value="<?= $p['id_propriete'] ?>">
-                        <button type="submit" class="btn btn-danger" style="padding:5px;">Retirer</button>
-                    </form>
-                <?php endif; ?>
-            </td>
+            <th>Titre</th>
+            <th>Type</th>
+            <th>Modèle</th>
+            <th>Zone</th>
+            <th>Prix</th>
+            <th>Bailleur</th>
+            <th>Document</th>
+            <th>Statut</th>
+            <th class="col-actions">Actions</th>
         </tr>
-        <?php endforeach; ?>
-    <?php else: ?>
-        <tr><td colspan="9">Aucune propriété trouvée.</td></tr>
-    <?php endif; ?>
+    </thead>
+    <tbody>
+        <?php if (!empty($proprietes)): ?>
+            <?php foreach ($proprietes as $p): ?>
+                <tr id="prop-<?= $p['id_propriete'] ?>" style="transition:background 1s;">
+                    <td><?= htmlspecialchars($p['titre']) ?></td>
+                    <td><?= htmlspecialchars($p['type_bien']) ?></td>
+                    <td><?= htmlspecialchars($p['modele']) ?></td>
+                    <td><?= htmlspecialchars($p['zone']) ?></td>
+                    <td><?= number_format($p['prix'], 0, ',', ' ') ?></td>
+                    <td><?= htmlspecialchars($p['nom_bailleur']) ?></td>
+                    
+                    <td class="col-doc">
+                        <?php if (!empty($p['chemin_document'])): ?>
+                            <a href="<?= htmlspecialchars($p['chemin_document']) ?>" target="_blank" class="btn btn-primary" style="font-size:10px; display:inline-block;">
+                                👁️ <?= htmlspecialchars($p['nom_original'] ?? 'Ouvrir') ?>
+                            </a>
+                        <?php else: ?>
+                            <span style="color:gray; font-size:12px;">Aucun</span>
+                        <?php endif; ?>
+                    </td>
+
+                    <td style="font-weight:bold; color: <?= $p['statut'] == 'affectee' ? 'blue' : 'green' ?>;">
+    <?= strtoupper($p['statut']) ?> </td>
+                    
+                        <td class="col-actions">
+                        <?php if ($p['statut'] === 'attente'): ?>
+                            <form method="POST" action="manager.php">
+                                <input type="hidden" name="action" value="gerer_propriete">
+                                <input type="hidden" name="id" value="<?= $p['id_propriete'] ?>">
+                                
+                                <select name="agent_id" style="width:100%; font-size:10px; margin-bottom:4px;">
+                                    <option value="">Agent ?</option>
+                                    <?php foreach ($agents as $a): ?>
+                                        <option value="<?= $a['id_utilisateur'] ?>"><?= $a['prenom'] ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                                <button type="submit" name="choix" value="affecter" class="btn btn-primary" style="width:100%; font-size:10px; margin-bottom:4px;">Affecter</button>
+                                <button type="submit" name="choix" value="publier" class="btn btn-success" style="width:100%; font-size:10px; margin-bottom:4px;">Publier</button>
+                                <input type="text" name="commentaire" placeholder="Motif refus" style="width:100%; font-size:10px; margin-bottom:4px;">
+                                <button type="submit" name="choix" value="refuser" class="btn btn-danger" style="width:100%; font-size:10px;">Refuser</button>
+                            </form>
+                        <?php elseif ($p['statut'] === 'publiee' || $p['statut'] === 'affectee'): ?>
+                            <form method="POST" action="manager.php" onsubmit="return confirm('Retirer cette propriété ?')">
+                                <input type="hidden" name="action" value="retirer_propriete">
+                                <input type="hidden" name="id" value="<?= $p['id_propriete'] ?>">
+                                <button type="submit" class="btn btn-danger" style="width:100%; font-size:10px;">Retirer</button>
+                            </form>
+                        <?php else: ?>
+                            <small>-</small>
+                        <?php endif; ?>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+        <?php else: ?>
+            <tr><td colspan="9">Aucune propriété trouvée.</td></tr>
+        <?php endif; ?>
+    </tbody>
 </table>
         </section>
 
@@ -911,12 +962,20 @@ width:90%;
 <div class="modal" id="modal">
     <div class="modal-content">
         <h2>Nouveau compte</h2>
-        <form method="POST" action="#users">
+        <form method="POST" action="manager.php">
             <input type="hidden" name="action" value="ajouter_utilisateur">
             <input type="text"     name="nom"          placeholder="Nom *"          required>
             <input type="text"     name="prenom"        placeholder="Prénom *"       required>
             <input type="email"    name="email"         placeholder="Email *"        required>
-            <input type="password" name="mot_de_passe"  placeholder="Mot de passe *" required>
+           <div style="position:relative; margin-bottom:10px;">
+    <input type="password" name="mot_de_passe" id="mdp_input"
+           placeholder="Mot de passe *" required
+           style="width:100%; padding:10px; padding-right:40px; border:1px solid #ccc; border-radius:5px;">
+    <span onclick="toggleMdp()" 
+          style="position:absolute; right:10px; top:50%; transform:translateY(-50%); cursor:pointer; font-size:1.1rem; user-select:none;">
+        👁️
+    </span>
+</div>
             <input type="text"     name="telephone"     placeholder="Téléphone">
             <select name="role">
                 <option value="client">Client</option>
@@ -934,7 +993,7 @@ width:90%;
 <div class="modal" id="modalModifier">
     <div class="modal-content">
         <h2>Modifier l'utilisateur</h2>
-        <form method="POST" action="#users">
+        <form method="POST" action="manager.php">
             <input type="hidden" name="action" value="modifier_utilisateur">
             <input type="hidden" name="id"          id="modifier_id">
             <input type="text"   name="nom"          id="modifier_nom"    placeholder="Nom *"    required>
@@ -955,46 +1014,76 @@ width:90%;
 
 <!-- ========== SCRIPTS ========== -->
 <script>
-function openModal()  { document.getElementById("modal").style.display = "block"; }
-function closeModal() { document.getElementById("modal").style.display = "none";  }
+    // --- Fonctions de gestion des fenêtres (Modales) ---
+    function openModal()  { document.getElementById("modal").style.display = "block"; }
+    function closeModal() { document.getElementById("modal").style.display = "none";  }
 
-function ouvrirModifierUser(id, nom, prenom, email, role, tel) {
-    document.getElementById("modifier_id").value     = id;
-    document.getElementById("modifier_nom").value    = nom;
-    document.getElementById("modifier_prenom").value = prenom;
-    document.getElementById("modifier_email").value  = email;
-    document.getElementById("modifier_role").value   = role;
-    document.getElementById("modifier_tel").value    = tel;
-    document.getElementById("modalModifier").style.display = "block";
-}
-function fermerModifier() {
-    document.getElementById("modalModifier").style.display = "none";
-}
+    function ouvrirModifierUser(id, nom, prenom, email, role, tel) {
+        document.getElementById("modifier_id").value     = id;
+        document.getElementById("modifier_nom").value    = nom;
+        document.getElementById("modifier_prenom").value = prenom;
+        document.getElementById("modifier_email").value  = email;
+        document.getElementById("modifier_role").value   = role;
+        document.getElementById("modifier_tel").value    = tel;
+        document.getElementById("modalModifier").style.display = "block";
+    }
 
-// Graphique barres — demandes de visite par mois
-new Chart(document.getElementById("barChart"), {
+    function fermerModifier() { 
+        document.getElementById("modalModifier").style.display = "none"; 
+    }
+
+    // --- Graphique barres — Statistiques globales ---
+   new Chart(document.getElementById("barChart"), {
     type: 'bar',
     data: {
-        labels: <?= $labels_bar ?>,
+        labels: ['Total', 'Visites', 'Attente', 'Retirées', 'Refusées'],
         datasets: [{
-            label: 'Demandes de visite',
-            data: <?= $data_bar ?>,
-            backgroundColor: '#2563eb'
+            label: 'Données globales',
+            data: [
+                <?= (int)$nb_proprietes ?>, 
+                <?= (int)$nb_visites ?>, 
+                <?= (int)$nb_en_attente ?>, 
+                <?= (int)$nb_retirees ?>,
+                <?= (int)$nb_refusees ?>
+            ],
+            backgroundColor: ['#2563eb', '#16a34a', '#f59e0b', '#dc2626', '#7c3aed']
         }]
     }
 });
 
-// Graphique donut — types de biens
-new Chart(document.getElementById("donutChart"), {
-    type: 'doughnut',
-    data: {
-        labels: <?= $labels_donut ?>,
-        datasets: [{
-            data: <?= $data_donut ?>,
-            backgroundColor: ['#2563eb','#16a34a','#f59e0b','#dc2626','#7c3aed','#0891b2','#be123c','#15803d']
-        }]
+    // --- Graphique donut — types de biens ---
+    new Chart(document.getElementById("donutChart"), {
+        type: 'doughnut',
+        data: {
+            labels: <?= $labels_donut ?>,
+            datasets: [{
+                data: <?= $data_donut ?>,
+                backgroundColor: ['#2563eb','#16a34a','#f59e0b','#dc2626','#7c3aed','#0891b2','#be123c','#15803d']
+            }]
+        }
+    });
+</script>
+
+<script>
+window.addEventListener('load', function() {
+    const id = localStorage.getItem('highlight_prop');
+    if (id) {
+        localStorage.removeItem('highlight_prop');
+        const el = document.getElementById('prop-' + id);
+        if (el) {
+            el.style.background = '#fef3c7';
+            el.style.transition = 'background 2s';
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            setTimeout(() => { el.style.background = ''; }, 3000);
+        }
     }
 });
+</script>
+<script>
+function toggleMdp() {
+    const input = document.getElementById('mdp_input');
+    input.type = input.type === 'password' ? 'text' : 'password';
+}
 </script>
 
 </body>
